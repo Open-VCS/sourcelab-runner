@@ -93,9 +93,9 @@ cpus = 2
 ```
 
 The configured command is an argument list. For a compound command use an
-explicit shell, e.g. `["/bin/sh", "-ec", "make && make test"]`. SourceLab never
-takes an image, command, URL, credentials or filesystem arguments from the
-webhook or a pipeline YAML file. The container receives only a read-only
+explicit shell, e.g. `["/bin/sh", "-ec", "make && make test"]`. The runner never takes these arguments from a webhook. With repository pipelines
+enabled it accepts commands from the verified pinned YAML, but never an image,
+URL, credential, or host mount. The container receives only a read-only
 source mount without `.lore`, makes a writable copy in its private tmpfs,
 runs as a non-root UID without added capabilities, and is disconnected from
 external networks. It cannot receive host tokens, host config, or the daemon's
@@ -202,8 +202,8 @@ operator workflow. Treat the contents as untrusted build output.
   revoke access, disable the webhook if used and revoke both credentials in
   SourceLab; a build that has already cloned may finish locally.
 - This is not a repository-controlled workflow engine, a runner fleet, or a hosted
-  artifact store. It does not add web build logs, schedules, re-run buttons,
-  or enforcement for direct native pushes. No pipeline YAML or shared runner fleet is provided.
+  artifact store. It does not add live build logs, schedules,
+  enforcement for direct native pushes, or a shared runner fleet.
 
 ## Opt in to a repository pipeline
 
@@ -229,4 +229,42 @@ command. Version 1 accepts up to 16 nonempty steps (32 arguments per step)
 in a single YAML document up to 32 KiB. The file cannot set images, permissions,
 secrets, mounts, resource limits, networking or the Docker socket. Build logs
 and optional output continue to follow the runner's normal retention policy.
-This does not add named parallel jobs or a merge-request trigger.
+### Version 2: stages and job dependencies
+
+```yaml
+version: 2
+stages: [verify, package]
+jobs:
+  - name: unit
+    stage: verify
+    needs: [lint]
+    steps:
+      - [make, test]
+  - name: lint
+    stage: verify
+    steps:
+      - [make, lint]
+  - name: archive
+    stage: package
+    needs: [unit]
+    steps:
+      - [make, package]
+```
+
+Stages are barriers: every job in an earlier stage must finish successfully.
+Within a stage the first declared job whose `needs` are all satisfied runs
+next. Dependencies may point to jobs in the same or an earlier stage. The
+runner validates the entire plan before launching Docker; unknown or duplicate
+jobs, dependencies on later stages, cycles, or empty stages fail the build
+without running any step. Stage and job names start with an ASCII letter and
+contain at most 32 ASCII letters, digits, underscores or hyphens. Limits are
+8 stages, 16 jobs, 16 steps per job, 32 steps total, and the same 32 KiB file
+limit and literal argument handling as version 1.
+
+This runs serially in **one isolated container**, with a shared workspace,
+the existing build timeout, and one aggregate revision check. The first
+failed step prevents any further job from starting; stage and job boundaries
+appear in the normal build log. There are no separate job leases, parallel
+execution, cross-runner scheduling or per-job permissions in this version.
+Keep version 1 YAML for revisions still assigned to older runner binaries;
+they reject version 2 rather than silently running a different command.
