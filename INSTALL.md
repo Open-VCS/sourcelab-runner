@@ -30,17 +30,23 @@ Other compatible Linux setups can use the [tarball or source install](INSTALL_RE
 ## 2. Register and configure
 
 ```sh
-install -d -m 0700 "$HOME/sourcelab-runner"
-cd "$HOME/sourcelab-runner"
-test -e runner.toml || cp /usr/share/doc/sourcelab-runner/runner.example.toml runner.toml
+group=$(id -gn)
+config=/etc/sourcelab-runner/runner.toml
+sudo test -d /etc/sourcelab-runner ||
+  sudo install -d -m 0750 -o root -g "$group" /etc/sourcelab-runner
+sudo test -d /var/lib/sourcelab-runner ||
+  sudo install -d -m 0700 -o "$(id -un)" -g "$group" /var/lib/sourcelab-runner
+sudo test -e "$config" ||
+  sudo install -m 0640 -o root -g "$group" /usr/share/doc/sourcelab-runner/runner.example.toml "$config"
 ```
 
 1. Open **Repository settings → Revision status → SourceLab runners**.
    Register a trusted branch with a check name like `ci/smoke`.
 2. Save the runner token and a separate **read-only Lore token** as
-   `runner-token` and `lore-token` in this directory, with mode `0600`.
-3. Edit `runner.toml`: enter both repo IDs, the forge's HTTPS URL and
-   the paths for your account. For same-host plaintext Lore use
+   `/etc/sourcelab-runner/runner-token` and `/etc/sourcelab-runner/lore-token`,
+   owned by the runner account with mode `0600`.
+3. Run `sudoedit /etc/sourcelab-runner/runner.toml` and enter both repo IDs and
+   the forge's HTTPS URL. For same-host plaintext Lore use
    `lore://127.0.0.1:41337/<actual-repo-path>`. A remote worker uses
    `lores://`. If your forge uses a private CA, set `ca_file`.
 
@@ -55,11 +61,12 @@ Pull the pinned smoke-test image once, then start the runner:
 ```sh
 docker --host unix:///var/run/docker.sock pull \
   docker.io/library/debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
-sourcelab-runner -config "$HOME/sourcelab-runner/runner.toml"
+sourcelab-runner
 ```
 
-For existing rootless Docker, use its socket in both the config and pull
-command. In SourceLab, confirm `ci/smoke` passes in **View jobs**, then
+Runner reads `/etc/sourcelab-runner/runner.toml` by default. Existing installs
+can keep a different config path with `-config`. For rootless Docker, use its
+socket in both the config and pull command. In SourceLab, confirm `ci/smoke` passes in **View jobs**, then
 switch to your real build image and command or
 [repository YAML](README.md#opt-in-to-a-repository-pipeline). Jobs have no
 network; preload project dependencies in the image.

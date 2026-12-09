@@ -17,10 +17,10 @@ sha256sum -c "$archive.sha256" &&
   tar -xzf "$archive" -C "$HOME/sourcelab-runner"
 ```
 
-Follow the quick start's registration steps, copying the example TOML from
-the unpacked directory instead of `/usr/share/doc`. Set `lore_binary` to the
-absolute path of the unpacked `bin/lore` and start with
-`./bin/sourcelab-runner -config ./runner.toml` from that directory.
+Follow the quick start's registration steps, copying the unpacked
+`runner.example.toml` to `/etc/sourcelab-runner/runner.toml` instead of copying
+from `/usr/share/doc`. Set `lore_binary` to the absolute path of the unpacked
+`bin/lore`, and run `./bin/sourcelab-runner` from the unpacked directory.
 
 The systemd example below uses the paths from the optional source-install
 walkthrough. If you installed a Debian or RPM package, use
@@ -139,8 +139,8 @@ go build -trimpath -o sourcelab-runner ./cmd/sourcelab-runner
 sudo install -d -o root -g slrunner -m 0750 /Services/sourcelab-runner
 sudo install -d -m 0755 /Services/sourcelab-runner/bin
 sudo install -m 0755 sourcelab-runner /Services/sourcelab-runner/bin/sourcelab-runner
-sudo install -d -o slrunner -g slrunner -m 0700 \
-  /var/lib/sourcelab-runner/state /Services/sourcelab-runner/secrets
+sudo install -d -o slrunner -g slrunner -m 0700 /var/lib/sourcelab-runner/state
+sudo install -d -o root -g slrunner -m 0750 /etc/sourcelab-runner
 cat internal/runner/lore.version
 ```
 
@@ -179,9 +179,11 @@ before extraction. Never rename a different Lore release to pass the check.
 
 ```sh
 for name in runner-token lore-token; do
+  secret="/etc/sourcelab-runner/$name"
+  sudo test -e "$secret" || sudo install -m 0600 -o slrunner -g slrunner /dev/null "$secret"
   as_runner bash -c 'umask 077; read -rsp "Paste $1: " token; printf "\n" >&2
     test -n "$token" && printf "%s\n" "$token" > "$2" && chmod 0600 "$2"' \
-    _ "$name" "/Services/sourcelab-runner/secrets/$name"
+    _ "$name" "$secret"
 done
 ```
 
@@ -201,7 +203,7 @@ printf 'Runner socket: %s\n' "$runner_socket"
    following guard keeps an existing file intact.
 
 ```sh
-config=/Services/sourcelab-runner/runner.toml
+config=/etc/sourcelab-runner/runner.toml
 if ! sudo test -e "$config"; then
   sudo install -o root -g slrunner -m 0640 /dev/null "$config"
 fi
@@ -225,9 +227,9 @@ docker_binary = "/usr/bin/docker"
 docker_socket = "/run/user/1001/docker.sock"
 repository_id = "dfffa6d8-5cc3-4ff0-8bd1-3e7bd826328c"
 lore_repository_id = "9b1bb63bf15042d08d14824c9213e5fd"
-runner_token_file = "/Services/sourcelab-runner/secrets/runner-token"
-lore_token_file = "/Services/sourcelab-runner/secrets/lore-token"
-# ca_file = "/Services/sourcelab-runner/trusted-ca.pem"
+runner_token_file = "/etc/sourcelab-runner/runner-token"
+lore_token_file = "/etc/sourcelab-runner/lore-token"
+# ca_file = "/etc/sourcelab-runner/trusted-ca.pem"
 image = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 command = ["/bin/sh", "-ec", "printf '%s\\n' 'Runner smoke check passed'"]
 cpus = 1
@@ -259,7 +261,7 @@ Requires=docker.service
 After=docker.service
 
 [Service]
-ExecStart=/Services/sourcelab-runner/bin/sourcelab-runner -config /Services/sourcelab-runner/runner.toml
+ExecStart=/Services/sourcelab-runner/bin/sourcelab-runner -config /etc/sourcelab-runner/runner.toml
 Restart=on-failure
 RestartSec=5s
 
