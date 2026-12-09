@@ -35,12 +35,12 @@ jobs:
       - name: Test native Windows state-lock semantics
         run: go test -count=1 -v -run '^TestWindowsQueueLock' ./internal/runner
       - name: Verify Windows does not ship a Linux worker executable
-        shell: pwsh
+        shell: bash
         run: |
-          $PSNativeCommandUseErrorActionPreference = $false
-          $Output = & go build ./cmd/sourcelab-runner 2>&1
-          $Status = $LASTEXITCODE
-          $Output
-          if ($Status -eq 0 -or "$Output" -notmatch "undefined: runner\.Serve") {
-            throw "Windows CLI must remain unavailable until a native executor ships"
-          }
+          set -euo pipefail
+          if output="$(go build ./cmd/sourcelab-runner 2>&1)"; then
+            echo 'Windows CLI must remain unavailable until a native executor ships'
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          [[ "$output" == *'undefined: runner.Serve'* ]]
