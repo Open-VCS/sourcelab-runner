@@ -52,6 +52,7 @@ containerdConfigPatches:
   - |
     [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.proof-runsc]
       runtime_type = "io.containerd.runsc.v1"
+      pod_annotations = ["dev.gvisor.empty-dir.work.force-shared", "dev.gvisor.empty-dir.artifacts.force-shared", "dev.gvisor.empty-dir.tmp.force-shared"]
       [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.proof-runsc.options]
         TypeUrl = "io.containerd.runsc.v1.options"
         ConfigPath = "/etc/containerd/proof-runsc.toml"

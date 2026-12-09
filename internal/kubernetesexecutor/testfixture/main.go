@@ -50,7 +50,10 @@ func probe(args []string) error {
 		return err
 	}
 	if fs.Type != 0x01021994 || fs.Blocks*uint64(fs.Bsize) > 256*1024*1024 {
-		return errors.New("work must be bounded by a 256 MiB tmpfs")
+		return fmt.Errorf("work must be bounded by a 256 MiB tmpfs (reported type=%#x bytes=%d)", fs.Type, fs.Blocks*uint64(fs.Bsize))
+	}
+	if err := checkWorkLimit(); err != nil {
+		return err
 	}
 	if err := os.WriteFile("/sandbox-root-must-not-be-writable", []byte("bad"), 0600); !errors.Is(err, syscall.EROFS) {
 		return fmt.Errorf("root filesystem is not read-only: %w", err)
@@ -72,6 +75,26 @@ func probe(args []string) error {
 		}
 	}
 	return os.WriteFile(result, []byte("passed\n"), 0600)
+}
+
+func checkWorkLimit() error {
+	f, err := os.CreateTemp("/work", "proof-fill")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
+	block := make([]byte, 1024*1024)
+	for i := 0; i <= 256; i++ {
+		n, err := f.Write(block)
+		if i == 256 && n == 0 && errors.Is(err, syscall.ENOSPC) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("work volume stopped at %d MiB + %d bytes: %w", i, n, err)
+		}
+	}
+	return errors.New("work volume accepted more than 256 MiB")
 }
 
 func serve() error {

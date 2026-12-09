@@ -67,10 +67,12 @@ func JobRequest(c Config, attempt string) ([]byte, error) {
 		"ephemeral-storage": mebibytes(c.EphemeralMiB),
 	}
 	var mounts, volumes []object
+	annotations := object{}
 	for _, v := range []struct {
 		name, path string
 		limit      int
 	}{{"work", "/work", c.WorkMiB}, {"artifacts", "/artifacts", c.ArtifactsMiB}, {"tmp", "/tmp", c.TempMiB}} {
+		annotations["dev.gvisor.empty-dir."+v.name+".force-shared"] = "true"
 		mounts = append(mounts, object{"name": v.name, "mountPath": v.path})
 		volumes = append(volumes, object{"name": v.name, "emptyDir": object{"medium": "Memory", "sizeLimit": mebibytes(v.limit)}})
 	}
@@ -83,7 +85,7 @@ func JobRequest(c Config, attempt string) ([]byte, error) {
 			"activeDeadlineSeconds":   c.DeadlineSeconds,
 			"ttlSecondsAfterFinished": c.FinishedTTLSeconds,
 			"template": object{
-				"metadata": object{"labels": labels},
+				"metadata": object{"labels": labels, "annotations": annotations},
 				"spec": object{
 					"restartPolicy": "Never", "runtimeClassName": c.RuntimeClass,
 					"automountServiceAccountToken": false, "serviceAccountName": c.ServiceAccount,
