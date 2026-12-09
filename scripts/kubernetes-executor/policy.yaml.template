@@ -106,7 +106,7 @@ spec:
         (!has(variables.p.hostIPC) || !variables.p.hostIPC) &&
         (!has(variables.p.shareProcessNamespace) || !variables.p.shareProcessNamespace) &&
         !has(variables.p.nodeName) && variables.p.os.name == "linux" &&
-        variables.p.nodeSelector == {"kubernetes.io/os": "linux",
+        variables.p.nodeSelector == {"kubernetes.io/os": "linux", "kubernetes.io/arch": "amd64",
         "sourcelab.dev.node-restriction.kubernetes.io/runner-pool": "isolated"} &&
         variables.p.restartPolicy == "Never" &&
         variables.p.terminationGracePeriodSeconds == 10 &&

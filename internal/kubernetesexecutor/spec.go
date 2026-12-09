@@ -92,7 +92,7 @@ func JobRequest(c Config, attempt string) ([]byte, error) {
 					"enableServiceLinks": false, "hostNetwork": false, "hostPID": false, "hostIPC": false,
 					"shareProcessNamespace": false, "terminationGracePeriodSeconds": 10,
 					"os":           object{"name": "linux"},
-					"nodeSelector": object{"kubernetes.io/os": "linux", nodePoolLabel: c.NodePool},
+					"nodeSelector": object{"kubernetes.io/os": "linux", "kubernetes.io/arch": "amd64", nodePoolLabel: c.NodePool},
 					"securityContext": object{
 						"runAsNonRoot": true, "runAsUser": 65532, "runAsGroup": 65532, "fsGroup": 65532,
 						"supplementalGroupsPolicy": "Strict",
