@@ -54,6 +54,12 @@ type Config struct {
 
 const maxConfig = 32 << 10
 
+const (
+	serverJobsTrigger     = "server_jobs"
+	serverPoolJobsTrigger = "server_pool_jobs"
+	poolRunnerTokenPrefix = "sl_pool_runner_"
+)
+
 var pinnedImage = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)?@sha256:[0-9a-f]{64}$|^sha256:[0-9a-f]{64}$`)
 
 func LoadConfig(path string) (Config, error) {
@@ -70,7 +76,7 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, errors.New("invalid runner TOML or unknown setting")
 	}
 	if c.Trigger == "" {
-		c.Trigger = "server_jobs"
+		c.Trigger = serverJobsTrigger
 		if c.StatusToken != "" && c.RunnerToken == "" {
 			c.Trigger = "webhook" // compatibility with pre-queue TOML
 		}
@@ -132,9 +138,12 @@ func nativeRepositoryURL(raw string) bool {
 
 func (c Config) validate() error {
 	switch c.Trigger {
-	case "server_jobs":
+	case serverJobsTrigger, serverPoolJobsTrigger:
 		if c.StatusToken != "" || c.WebhookSecret != "" || len(c.Branches) != 0 {
-			return errors.New("server_jobs uses only the runner credential and branches selected in SourceLab")
+			return fmt.Errorf("%s uses only the runner credential and branches selected in SourceLab", c.Trigger)
+		}
+		if c.poolJobs() && (!c.RepositoryPipeline || len(c.Command) != 0) {
+			return errors.New("server_pool_jobs requires repository_pipeline = true and no operator command")
 		}
 	case "", "webhook":
 		host, port, err := net.SplitHostPort(c.Listen)
@@ -146,7 +155,7 @@ func (c Config) validate() error {
 			return errors.New("lore_poll requires a 15–1800 second interval and no webhook secret")
 		}
 	default:
-		return errors.New("trigger must be server_jobs, webhook or lore_poll")
+		return errors.New("trigger must be server_jobs, server_pool_jobs, webhook or lore_poll")
 	}
 	if !origin(c.SourceLabURL, "https", false) {
 		return errors.New("set an HTTPS SourceLab origin")
@@ -189,7 +198,7 @@ func (c Config) validate() error {
 	}
 	if c.RepositoryPipeline {
 		if !c.serverJobs() || len(c.Command) != 0 {
-			return errors.New("repository_pipeline requires server_jobs without an operator command")
+			return errors.New("repository_pipeline requires server_jobs or server_pool_jobs without an operator command")
 		}
 	} else if !validBuildCommand(c.Command) {
 		return errors.New("set a valid operator build command")
@@ -198,7 +207,7 @@ func (c Config) validate() error {
 		c.WorkMiB < 64 || c.WorkMiB > c.MemoryMiB || c.CPUs < 1 || c.CPUs > 32 {
 		return errors.New("invalid runner timeout, CPU, memory, or workdir limit")
 	}
-	if (c.PublishLogs || c.PublishArtifacts) && !c.serverJobs() {
+	if (c.PublishLogs || c.PublishArtifacts) && c.Trigger != serverJobsTrigger {
 		return errors.New("managed output requires server_jobs")
 	}
 	if c.PublishArtifacts && c.ArtifactMiB == 0 {
@@ -241,4 +250,17 @@ func containerName(dir, id string) string {
 	return fmt.Sprintf("sourcelab-runner-%x", stableID(dir+"\x00"+id))
 }
 
-func (c Config) serverJobs() bool { return c.Trigger == "server_jobs" }
+func (c Config) serverJobs() bool { return c.Trigger == serverJobsTrigger || c.poolJobs() }
+
+func (c Config) poolJobs() bool { return c.Trigger == serverPoolJobsTrigger }
+
+func (c Config) readRunnerToken() (string, error) {
+	token, err := readSecret(c.RunnerToken, 4096)
+	if err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(token, poolRunnerTokenPrefix) != c.poolJobs() {
+		return "", errors.New("runner credential does not match the configured job mode")
+	}
+	return token, nil
+}

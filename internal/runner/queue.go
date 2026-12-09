@@ -127,7 +127,7 @@ func (q *queue) load(c Config) error {
 			f.Close()
 			if err != nil || len(b) > 4096 || json.Unmarshal(b, &j) != nil ||
 				!uuidID(j.ID) || (c.serverJobs() && !uuidID(j.Lease)) || (!c.serverJobs() && j.Lease != "") || !hexID(j.Branch, 32) || !hexID(j.Revision, 64) || name != j.key()+".json" ||
-				!validJobState(j.State) || j.Created.IsZero() || j.Updated.IsZero() || !validArtifactReceipt(j) {
+				(c.poolJobs() && j.OutputCapability != "") || !validJobState(j.State) || j.Created.IsZero() || j.Updated.IsZero() || !validArtifactReceipt(j) {
 				return errors.New("invalid runner job record")
 			}
 			if len(q.rows) >= maxRecords {
@@ -266,7 +266,7 @@ func (q *queue) replace(j job) error {
 
 func (c Config) queueScopeSuffix() string {
 	if c.serverJobs() {
-		return "\x00server_jobs"
+		return "\x00" + c.Trigger
 	}
 	return ""
 }
