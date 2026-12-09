@@ -62,6 +62,8 @@ Queued-job mode requires no status token or webhook secret.
 
 ## Configure and start
 
+For a first installation, follow the [step-by-step Ubuntu installation guide](INSTALL.md), including rootless Docker and systemd.
+
 From this repository's checkout (Go 1.27.4): `go build -o sourcelab-runner ./cmd/sourcelab-runner`.
 Set up a service supervisor on the worker host, then start it with
 `./sourcelab-runner -config /etc/sourcelab-runner/runner.toml`.
