@@ -1,24 +1,12 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Open-VCS/SourceLab/Dev/apps/web/static/branding/sourcelab.svg" width="104" height="104" alt="SourceLab logo">
-</p>
+# SourceLab Runner
 
-<h1 align="center">SourceLab Runner</h1>
+![SourceLab logo](https://raw.githubusercontent.com/Open-VCS/SourceLab/ebd8b61600fc90d9ee19933300889ff2f2104eb8/apps/web/static/branding/sourcelab-192.png)
 
-<p align="center"><strong>Open-source CI workers for SourceLab and Lore.</strong></p>
+**Open-source CI workers for SourceLab and Lore.**
 
-<p align="center">
-  <a href="https://github.com/Open-VCS/sourcelab-runner/actions/workflows/ci.yml"><img src="https://github.com/Open-VCS/sourcelab-runner/actions/workflows/ci.yml/badge.svg?branch=Dev" alt="Runner Dev branch CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="GPLv3 licence"></a>
-  <a href="https://github.com/Open-VCS/sourcelab-runner/releases"><img src="https://img.shields.io/badge/download-Linux_packages-2496ED" alt="Linux package releases"></a>
-</p>
+[![Runner Dev branch CI](https://github.com/Open-VCS/sourcelab-runner/actions/workflows/ci.yml/badge.svg?branch=Dev)](https://github.com/Open-VCS/sourcelab-runner/actions/workflows/ci.yml) · [GPLv3](LICENSE) · [Linux package releases](https://github.com/Open-VCS/sourcelab-runner/releases)
 
-<p align="center">
-  <a href="#get-started">Get started</a> ·
-  <a href="INSTALL.md">Install Runner</a> ·
-  <a href="KUBERNETES-EXECUTOR-SETUP.md">Kubernetes setup</a> ·
-  <a href="https://github.com/Open-VCS/SourceLab">SourceLab</a> ·
-  <a href="#contribute">Contribute</a>
-</p>
+[Install Runner](INSTALL.md) · [Kubernetes setup](KUBERNETES-EXECUTOR-SETUP.md) · [SourceLab](https://github.com/Open-VCS/SourceLab) · [Report an issue](https://github.com/Open-VCS/sourcelab-runner/issues)
 
 SourceLab Runner runs builds on infrastructure you control, separate from the
 [SourceLab forge](https://github.com/Open-VCS/SourceLab). It polls for jobs
@@ -39,7 +27,12 @@ back to SourceLab. No inbound port or webhook is needed for shared workers.
 
 ## How it works
 
-![Runner build flow: poll SourceLab, check out the exact Lore revision, build in isolated Docker or Kubernetes, and report the result.](docs/assets/runner-build-flow.svg)
+[![SourceLab Runner build-flow diagram](docs/assets/runner-build-flow.svg)](docs/assets/runner-build-flow.svg)
+
+1. **Poll:** Runner requests a job from SourceLab over HTTPS and obtains a lease.
+2. **Check out:** The official Lore CLI retrieves and verifies the exact revision.
+3. **Build:** The sandbox receives verified files and runs the pipeline in isolated Docker or Kubernetes.
+4. **Report:** Runner sends the result to SourceLab against the same Lore revision.
 
 The operator controls the build image, resource limits and sandbox. Repository
 YAML supplies commands, not credentials, images, host mounts or network access.
@@ -141,8 +134,7 @@ they reject version 2 rather than silently running a different command.
   service after editing its config or rotating a systemd credential; there is no
   need to restart SourceLab.
 
-<details>
-<summary>Advanced operations: Docker artifacts, legacy triggers and credentials</summary>
+## Advanced operations: Docker artifacts, legacy triggers and credentials
 
 ## Optional local build artifacts
 
@@ -219,7 +211,6 @@ same pin within retained history.
 
 See [optional forge-managed job outputs](MANAGED_OUTPUTS.md) for opt-in uploads on compatible servers.
 
-</details>
 
 ## Contribute
 
