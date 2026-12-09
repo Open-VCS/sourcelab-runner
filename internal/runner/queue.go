@@ -24,20 +24,21 @@ const (
 )
 
 type job struct {
-	ID              string    `json:"delivery_id"`
-	Lease           string    `json:"job_lease,omitempty"`
-	Branch          string    `json:"branch_id"`
-	Revision        string    `json:"revision"`
-	Created         time.Time `json:"created_at"`
-	Updated         time.Time `json:"updated_at"`
-	State           string    `json:"state"`
-	Result          string    `json:"result,omitempty"`
-	Message         string    `json:"message,omitempty"`
-	Attempts        int       `json:"status_attempts,omitempty"`
-	Next            time.Time `json:"next_status_attempt_at,omitempty"`
-	ArtifactBytes   int64     `json:"artifact_bytes,omitempty"`
-	ArtifactSHA256  string    `json:"artifact_sha256,omitempty"`
-	ArtifactEvicted bool      `json:"artifact_evicted,omitempty"`
+	ID               string    `json:"delivery_id"`
+	Lease            string    `json:"job_lease,omitempty"`
+	OutputCapability string    `json:"output_capability,omitempty"`
+	Branch           string    `json:"branch_id"`
+	Revision         string    `json:"revision"`
+	Created          time.Time `json:"created_at"`
+	Updated          time.Time `json:"updated_at"`
+	State            string    `json:"state"`
+	Result           string    `json:"result,omitempty"`
+	Message          string    `json:"message,omitempty"`
+	Attempts         int       `json:"status_attempts,omitempty"`
+	Next             time.Time `json:"next_status_attempt_at,omitempty"`
+	ArtifactBytes    int64     `json:"artifact_bytes,omitempty"`
+	ArtifactSHA256   string    `json:"artifact_sha256,omitempty"`
+	ArtifactEvicted  bool      `json:"artifact_evicted,omitempty"`
 }
 
 func (j job) terminal() bool { return j.State == "reported" || j.State == "report_failed" }

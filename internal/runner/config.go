@@ -46,6 +46,8 @@ type Config struct {
 	MemoryMiB        int      `toml:"memory_mib"`
 	WorkMiB          int      `toml:"work_mib"`
 	CPUs             int      `toml:"cpus"`
+	PublishLogs      bool     `toml:"publish_logs"`
+	PublishArtifacts bool     `toml:"publish_artifacts"`
 	ArtifactMiB      int      `toml:"artifact_mib"`
 	RetainedMiB      int      `toml:"artifact_retained_mib"`
 }
@@ -179,6 +181,12 @@ func (c Config) validate() error {
 	if c.TimeoutSeconds < 15 || c.TimeoutSeconds > 7200 || c.MemoryMiB < 128 || c.MemoryMiB > 32768 ||
 		c.WorkMiB < 64 || c.WorkMiB > c.MemoryMiB || c.CPUs < 1 || c.CPUs > 32 {
 		return errors.New("invalid runner timeout, CPU, memory, or workdir limit")
+	}
+	if (c.PublishLogs || c.PublishArtifacts) && !c.serverJobs() {
+		return errors.New("managed output requires server_jobs")
+	}
+	if c.PublishArtifacts && c.ArtifactMiB == 0 {
+		return errors.New("publish_artifacts requires local artifact retention")
 	}
 	if c.ArtifactMiB < 0 || c.ArtifactMiB > maxArtifactMiB || c.ArtifactMiB > c.MemoryMiB ||
 		c.RetainedMiB < 0 || c.RetainedMiB > 16384 ||
