@@ -17,7 +17,7 @@ LimitCORE=0
 NoNewPrivileges=yes
 PrivateTmp=yes
 TemporaryFileSystem=/run/sourcelab-runner-checkout:noswap,nodev,nosuid,noexec,size=64M,mode=1777
-ExecStart=/bin/sh -ec 'mkdir -m 0700 /run/sourcelab-runner-checkout/private; exec /usr/bin/sourcelab-runner -systemd'
+ExecStart=/bin/sh -ec 'umask 077; dir=/run/sourcelab-runner-checkout/private; mkdir -m 0700 "$$dir"; /usr/bin/install -m 0400 -- "$$CREDENTIALS_DIRECTORY/kubernetes-controller-token" "$$dir/kubernetes-controller-token"; /usr/bin/install -m 0400 -- "$$CREDENTIALS_DIRECTORY/kubernetes-ca.pem" "$$dir/kubernetes-ca.pem"; exec /usr/bin/sourcelab-runner -systemd'
 Restart=on-failure
 RestartSec=5s
 

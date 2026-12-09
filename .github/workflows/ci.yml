@@ -52,16 +52,20 @@ jobs:
           done
           sudo systemd-run --quiet --wait --pipe --collect \
             --property=DynamicUser=yes \
+            --property="TemporaryFileSystem=/run/sourcelab-test-checkout:noswap,nodev,nosuid,noexec,size=1M,mode=1777" \
             --property="LoadCredential=kubernetes-controller-token:$dir/kubernetes-controller-token" \
             --property="LoadCredential=kubernetes-ca.pem:$dir/kubernetes-ca.pem" \
             --setenv="ORIGINAL=$dir" /bin/sh -ec '
               test "$(id -u)" -ne 0
+              umask 077
+              work=/run/sourcelab-test-checkout/private
+              mkdir -m 0700 "$work"
               for item in kubernetes-controller-token kubernetes-ca.pem; do
                 test ! -r "$ORIGINAL/$item"
                 test "$(cat "$CREDENTIALS_DIRECTORY/$item")" = fixture
-                printf "Service uid %s, credential uid:mode:links " "$(id -u)"
-                stat -c "%u:%a:%h" "$CREDENTIALS_DIRECTORY/$item"
-                test "$(stat -c "%u:%a:%h" "$CREDENTIALS_DIRECTORY/$item")" = "$(id -u):400:1"
+                install -m 0400 -- "$CREDENTIALS_DIRECTORY/$item" "$work/$item"
+                test "$(stat -c "%u:%a:%h" "$work/$item")" = "$(id -u):400:1"
+                test "$(cat "$work/$item")" = fixture
               done
             '
       - name: Execute a runner job using real Docker

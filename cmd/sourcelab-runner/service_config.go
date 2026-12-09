@@ -35,8 +35,11 @@ func loadServiceConfig(credentials string) (runner.Config, error) {
 		if cfg.Kubernetes.CAFile != "/etc/sourcelab-runner/kubernetes-ca.pem" || cfg.Kubernetes.TokenFile != "/etc/sourcelab-runner/kubernetes-controller-token" {
 			return cfg, errors.New("Kubernetes systemd mode requires its packaged dedicated controller credentials")
 		}
-		cfg.Kubernetes.CAFile = filepath.Join(credentials, "kubernetes-ca.pem")
-		cfg.Kubernetes.TokenFile = filepath.Join(credentials, "kubernetes-controller-token")
+		// systemd supplies private root-owned ACL files on some versions.
+		// The packaged unit copies them into its private no-swap mount with
+		// worker ownership before launch. Keep standalone file checks strict.
+		cfg.Kubernetes.CAFile = filepath.Join(cfg.CheckoutCredentialDirectory, "kubernetes-ca.pem")
+		cfg.Kubernetes.TokenFile = filepath.Join(cfg.CheckoutCredentialDirectory, "kubernetes-controller-token")
 	}
 	if cfg.CAFile == "/etc/sourcelab-runner/forge-ca.pem" {
 		cfg.CAFile = filepath.Join(credentials, "forge-ca.pem")
