@@ -48,6 +48,7 @@ jobs:
           sudo install -d -o root -g root -m 0700 "$dir"
           for item in kubernetes-controller-token kubernetes-ca.pem; do
             sudo install -o root -g root -m 0600 /dev/null "$dir/$item"
+            printf "fixture\n" | sudo tee "$dir/$item" >/dev/null
           done
           sudo systemd-run --quiet --wait --pipe --collect \
             --property=DynamicUser=yes \
@@ -57,6 +58,9 @@ jobs:
               test "$(id -u)" -ne 0
               for item in kubernetes-controller-token kubernetes-ca.pem; do
                 test ! -r "$ORIGINAL/$item"
+                test "$(cat "$CREDENTIALS_DIRECTORY/$item")" = fixture
+                printf "Service uid %s, credential uid:mode:links " "$(id -u)"
+                stat -c "%u:%a:%h" "$CREDENTIALS_DIRECTORY/$item"
                 test "$(stat -c "%u:%a:%h" "$CREDENTIALS_DIRECTORY/$item")" = "$(id -u):400:1"
               done
             '
