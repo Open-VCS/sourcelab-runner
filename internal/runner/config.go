@@ -20,6 +20,8 @@ import (
 
 // Configuration is trusted operator input, separate from the build checkout.
 type Config struct {
+	RepositoryPipeline bool `toml:"repository_pipeline"`
+
 	Listen           string   `toml:"listen"`
 	Trigger          string   `toml:"trigger"`
 	PollSeconds      int      `toml:"poll_interval_seconds"`
@@ -164,13 +166,15 @@ func (c Config) validate() error {
 		}
 		seen[id] = true
 	}
-	if !pinnedImage.MatchString(c.Image) || len(c.Command) == 0 || len(c.Command) > 32 || c.Command[0] == "" {
-		return errors.New("set a digest-pinned build image and operator command")
+	if !pinnedImage.MatchString(c.Image) {
+		return errors.New("set a digest-pinned build image")
 	}
-	for _, a := range c.Command {
-		if strings.ContainsRune(a, 0) || len(a) > 4096 {
-			return errors.New("invalid build command argument")
+	if c.RepositoryPipeline {
+		if !c.serverJobs() || len(c.Command) != 0 {
+			return errors.New("repository_pipeline requires server_jobs without an operator command")
 		}
+	} else if !validBuildCommand(c.Command) {
+		return errors.New("set a valid operator build command")
 	}
 	if c.TimeoutSeconds < 15 || c.TimeoutSeconds > 7200 || c.MemoryMiB < 128 || c.MemoryMiB > 32768 ||
 		c.WorkMiB < 64 || c.WorkMiB > c.MemoryMiB || c.CPUs < 1 || c.CPUs > 32 {
