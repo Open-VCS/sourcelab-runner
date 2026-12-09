@@ -23,7 +23,7 @@ absolute path of the unpacked `bin/lore` and start with
 `./bin/sourcelab-runner -config ./runner.toml` from that directory.
 
 The systemd example below uses the paths from the optional source-install
-walkthrough. If you installed the Debian package, use
+walkthrough. If you installed a Debian or RPM package, use
 `/usr/bin/sourcelab-runner` in `ExecStart` and your actual config path.
 For the portable archive use its absolute `bin/sourcelab-runner` path.
 

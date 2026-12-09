@@ -1,5 +1,7 @@
 # Install SourceLab Runner
 
+Use [the Fedora RPM](#fedora-rpm) or the Debian package below. Both bundle the official Lore CLI.
+
 On Ubuntu 24.04+ with Docker already running, install **one Runner
 package** with the official Lore CLI included. No Go, separate Lore install,
 second Docker daemon, webhooks or inbound runner port are needed. Other
@@ -61,5 +63,22 @@ command. In SourceLab, confirm `ci/smoke` passes in **View jobs**, then
 switch to your real build image and command or
 [repository YAML](README.md#opt-in-to-a-repository-pipeline). Jobs have no
 network; preload project dependencies in the image.
+
+## Fedora RPM
+
+From the same release or successful CI bundle, download the `x86_64` or
+`aarch64` RPM and its matching `.sha256`. In the download directory,
+with one matching package for your architecture:
+
+```sh
+arch=$(uname -m)
+set -- sourcelab-runner-*."$arch".rpm
+sha256sum -c "$1.sha256" && sudo dnf install "./$1"
+```
+
+Continue with [registration](#2-register-and-configure). The same command
+updates to a newer package without changing your config or tokens. Restart
+Runner after updating. Existing Docker is still required; the package
+doesn't set up Docker or start a service.
 
 [Reference: systemd, rootless Docker, tarballs and troubleshooting](INSTALL_REFERENCE.md)
