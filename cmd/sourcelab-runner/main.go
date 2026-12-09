@@ -13,16 +13,18 @@ import (
 	"github.com/Open-VCS/sourcelab-runner/internal/runner"
 )
 
+const defaultConfigPath = "/etc/sourcelab-runner/runner.toml"
+
 func main() {
-	config := flag.String("config", "", "absolute path to the runner TOML file")
+	config := flag.String("config", defaultConfigPath, "path to the runner TOML file")
 	flag.Parse()
 	if *config == "" || flag.NArg() != 0 {
-		fmt.Fprintln(os.Stderr, "usage: sourcelab-runner -config /path/to/runner.toml")
+		fmt.Fprintln(os.Stderr, "usage: sourcelab-runner [-config /path/to/runner.toml]")
 		os.Exit(2)
 	}
 	cfg, err := runner.LoadConfig(*config)
 	if err != nil {
-		log.Fatal(err)
+		log.Fatalf("load config %q: %v", *config, err)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

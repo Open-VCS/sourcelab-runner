@@ -67,8 +67,8 @@ Start with the [Runner package quick start](INSTALL.md). For a systemd service,
 rootless Docker setup, or source build, see the [installation reference](INSTALL_REFERENCE.md).
 
 From this repository's checkout (Go 1.27.4): `go build -o sourcelab-runner ./cmd/sourcelab-runner`.
-Set up a service supervisor on the worker host, then start it with
-`./sourcelab-runner -config /etc/sourcelab-runner/runner.toml`.
+On Linux, `./sourcelab-runner` reads `/etc/sourcelab-runner/runner.toml`.
+Use `-config /path/to/runner.toml` to keep an existing custom location.
 
 Example `runner.toml` (replace IDs, paths, and the digest with your own):
 
