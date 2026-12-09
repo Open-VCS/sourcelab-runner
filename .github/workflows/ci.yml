@@ -28,3 +28,11 @@ jobs:
         run: |
           CGO_ENABLED=0 GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/sourcelab-runner-amd64" ./cmd/sourcelab-runner
           CGO_ENABLED=0 GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/sourcelab-runner-arm64" ./cmd/sourcelab-runner
+
+      - name: Execute a runner job using real Docker
+        run: |
+          set -euo pipefail
+          image=docker.io/library/debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+          docker pull "$image"
+          SOURCELAB_TEST_DOCKER_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$image")" \
+            go test -count=1 -v -run '^TestDockerIntegrationBuild$' ./internal/runner
