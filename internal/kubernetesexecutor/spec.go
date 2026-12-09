@@ -103,6 +103,7 @@ func JobRequest(c Config, attempt string) ([]byte, error) {
 						"command":    []string{"/usr/local/bin/sourcelab-job-gate"},
 						"args":       []string{"--wait-for-staged-input"},
 						"workingDir": "/work",
+						"env":        []object{{"name": "SOURCELAB_POD_UID", "valueFrom": object{"fieldRef": object{"fieldPath": "metadata.uid"}}}},
 						"resources":  object{"requests": limits, "limits": limits},
 						"securityContext": object{
 							"privileged": false, "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,

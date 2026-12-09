@@ -39,6 +39,10 @@ func TestDisposableCluster(t *testing.T) {
 	if !disposableContext.MatchString(contextName) {
 		t.Fatal("proof requires an explicitly named disposable kind context")
 	}
+	controller := os.Getenv("SOURCELAB_PROOF_CONTROLLER")
+	if controller != "" && controller != "system:serviceaccount:sourcelab-proof-workload:ci-controller" {
+		t.Fatal("unexpected controller identity")
+	}
 	run := func(ctx context.Context, input []byte, args ...string) ([]byte, error) {
 		args = append([]string{"--kubeconfig", path, "--context", contextName, "--request-timeout=12s"}, args...)
 		cmd := exec.CommandContext(ctx, "kubectl", args...)
@@ -105,12 +109,41 @@ func TestDisposableCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 	name := "sl-" + attempt
-	must(encoded, "create", "--dry-run=server", "--validate=strict", "-f", "-")
-	must(encoded, "create", "--validate=strict", "-f", "-")
+	var controllerArg []string
+	if controller != "" {
+		controllerArg = []string{"--as", controller}
+		// A cluster administrator has RBAC, but the managed workload
+		// admission still refuses this non-controller CREATE.
+		if output, err := run(ctx, encoded, "create", "--dry-run=server", "-f", "-"); err == nil ||
+			!bytes.Contains(output, []byte("only the dedicated controller")) {
+			t.Fatalf("wrong actor admission result: %v: %s", err, output)
+		}
+		for name, change := range map[string][2]string{
+			"wrong pinned image": {c.Image, strings.Replace(c.Image, "fixture", "unapproved", 1)},
+			"wrong runtime":      {c.RuntimeClass, "unapproved"},
+			"runtime annotation": {"dev.gvisor.empty-dir.work.force-shared", "dev.gvisor.flag.network"},
+			"service account":    {"ci-workload", "default"},
+			"token projection":   {`"automountServiceAccountToken":false`, `"automountServiceAccountToken":true`},
+			"unbounded volume":   {`"sizeLimit":"256Mi"`, `"sizeLimit":"512Mi"`},
+			"wrong UID metadata": {`"fieldPath":"metadata.uid"`, `"fieldPath":"metadata.name"`},
+		} {
+			changed := bytes.Replace(encoded, []byte(change[0]), []byte(change[1]), 1)
+			if bytes.Equal(changed, encoded) {
+				t.Fatalf("did not mutate candidate for %s", name)
+			}
+			a := append([]string{"create", "--dry-run=server", "--validate=strict", "-f", "-"}, controllerArg...)
+			if output, err := run(ctx, changed, a...); err == nil ||
+				!bytes.Contains(output, []byte("sourcelab-proof-immutable-workloads")) {
+				t.Fatalf("wrong admission result for %s: %v: %s", name, err, output)
+			}
+		}
+	}
+	must(encoded, append([]string{"create", "--dry-run=server", "--validate=strict", "-f", "-"}, controllerArg...)...)
+	must(encoded, append([]string{"create", "--validate=strict", "-f", "-"}, controllerArg...)...)
 	t.Cleanup(func() {
 		cc, stop := context.WithTimeout(context.Background(), 25*time.Second)
 		defer stop()
-		out, err := run(cc, nil, "delete", "job", name, "-n", c.Namespace, "--cascade=foreground", "--wait=true", "--ignore-not-found")
+		out, err := run(cc, nil, append([]string{"delete", "job", name, "-n", c.Namespace, "--cascade=foreground", "--wait=true", "--ignore-not-found"}, controllerArg...)...)
 		if err != nil {
 			t.Errorf("foreground cleanup: %v: %s", err, out)
 		}
@@ -162,7 +195,7 @@ func TestDisposableCluster(t *testing.T) {
 		}
 	}
 	args := []string{"exec", "-n", c.Namespace, pod, "--", "/usr/local/bin/sourcelab-job-gate", "probe", dnsTarget}
-	must(nil, append(args, targets...)...)
+	must(nil, append(append(append([]string{}, controllerArg...), args...), targets...)...)
 	must(nil, "wait", "job/"+name, "-n", c.Namespace, "--for=condition=Complete", "--timeout=20s")
 	log := strings.TrimSpace(string(must(nil, "logs", "job/"+name, "-n", c.Namespace)))
 	if log != "passed" {

@@ -108,8 +108,12 @@ func TestJobRequestRestrictedShape(t *testing.T) {
 		sec["allowPrivilegeEscalation"] != false || objectAt(sec, "capabilities")["drop"].([]any)[0] != "ALL" {
 		t.Fatal("unsafe container defaults")
 	}
-	if container["env"] != nil || container["envFrom"] != nil {
+	env := container["env"].([]any)
+	if len(env) != 1 || container["envFrom"] != nil {
 		t.Fatal("container can receive ambient credentials")
+	}
+	if e := env[0].(map[string]any); e["name"] != "SOURCELAB_POD_UID" || objectAt(objectAt(e, "valueFrom"), "fieldRef")["fieldPath"] != "metadata.uid" {
+		t.Fatal("container missing authenticated workload identity")
 	}
 	res := objectAt(container, "resources")
 	for _, k := range []string{"limits", "requests"} {

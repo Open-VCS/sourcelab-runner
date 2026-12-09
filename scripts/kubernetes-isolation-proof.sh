@@ -136,6 +136,48 @@ spec:
 YAML
 kubectl wait -n sourcelab-proof-control pod/control --for=condition=Ready --timeout=45s
 
+# No sed interpolation is allowed unless the locally loaded image is exactly
+# the repository and SHA-256 reference constructed and validated above.
+[[ $image =~ ^registry\.invalid/proof/fixture@sha256:[0-9a-f]{64}$ ]]
+sed "s|__IMAGE_DIGEST__|$image|g" scripts/kubernetes-executor/policy.yaml.template |
+    kubectl apply --validate=strict -f -
+controller=system:serviceaccount:sourcelab-proof-workload:ci-controller
+workload=system:serviceaccount:sourcelab-proof-workload:ci-workload
+unrelated=system:serviceaccount:sourcelab-proof-control:default
+ns=sourcelab-proof-workload
+can() { kubectl auth can-i --quiet --as "$1" -n "$ns" "${@:2}"; }
+can "$controller" create jobs
+can "$controller" create pods --subresource=exec
+can "$controller" get pods --subresource=exec
+can "$controller" get pods --subresource=log
+for principal in "$controller" "$workload" "$unrelated"; do
+    for resource in secrets roles rolebindings networkpolicies serviceaccounts; do
+        if can "$principal" create "$resource" || can "$principal" get "$resource"; then
+            echo "unexpected permissions: $principal on $resource" >&2; exit 1
+        fi
+    done
+    for sub in token; do
+        if can "$principal" create serviceaccounts --subresource="$sub"; then
+            echo "unexpected token minting permission for $principal" >&2; exit 1
+        fi
+    done
+    if can "$principal" create pods || can "$principal" update pods --subresource=ephemeralcontainers ||
+        can "$principal" create pods --subresource=attach || can "$principal" create pods --subresource=portforward; then
+        echo "unexpected Pod control permission for $principal" >&2; exit 1
+    fi
+done
+for principal in "$workload" "$unrelated"; do
+    if can "$principal" create jobs || can "$principal" get pods || can "$principal" create pods --subresource=exec; then
+        echo "unexpected runner workload permission for $principal" >&2; exit 1
+    fi
+done
+if kubectl auth can-i --quiet --as "$controller" get pods -n sourcelab-proof-control ||
+    kubectl auth can-i --quiet --as "$controller" update runtimeclasses ||
+    kubectl auth can-i --quiet --as "$controller" update validatingadmissionpolicies; then
+    echo "controller was granted out-of-scope access" >&2; exit 1
+fi
+
+SOURCELAB_PROOF_CONTROLLER="$controller" \
 SOURCELAB_PROOF_KUBECONFIG="$KUBECONFIG" \
 SOURCELAB_PROOF_CONTEXT="kind-$cluster" \
 SOURCELAB_PROOF_NAMESPACE=sourcelab-proof-workload \
