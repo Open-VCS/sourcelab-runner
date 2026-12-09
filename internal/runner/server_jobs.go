@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+const legacyWorkerPath = "/api/v1/ci/runner-job"
+const poolWorkerPath = "/api/v1/ci/pool-worker-job"
+
 var (
 	errNoServerJob   = errors.New("no SourceLab job ready")
 	errWorkerRevoked = errors.New("SourceLab rejected runner credential")
@@ -29,12 +32,16 @@ type serverAssignment struct {
 }
 
 func (s *service) callJobAPI(ctx context.Context, action, id, lease, result string, out *serverAssignment) error {
-	token, err := readSecret(s.c.RunnerToken, 4096)
+	token, err := s.c.readRunnerToken()
 	if err != nil {
 		return errWorkerRevoked
 	}
 	payload, _ := json.Marshal(map[string]string{"action": action, "id": id, "lease": lease, "result": result})
-	url := strings.TrimRight(s.c.SourceLabURL, "/") + "/api/v1/ci/runner-job"
+	path := legacyWorkerPath
+	if s.c.poolJobs() {
+		path = poolWorkerPath
+	}
+	url := strings.TrimRight(s.c.SourceLabURL, "/") + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		return err
@@ -75,6 +82,9 @@ func (s *service) claim(ctx context.Context) error {
 		!hexID(a.Branch, 32) || !hexID(a.Revision, 64) {
 		return errors.New("job assignment does not match this runner's verified repository")
 	}
+	if s.c.poolJobs() && a.OutputCapability != "" {
+		return errors.New("pooled job assignment advertises unsupported managed output")
+	}
 	now := s.now().UTC()
 	return s.q.enqueueJob(job{ID: a.ID, Lease: a.Lease, OutputCapability: a.OutputCapability, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}, now)
 }
@@ -104,7 +114,7 @@ func (s *service) executeLeased(parent context.Context, j *job) (string, string,
 		}
 	}()
 	state, msg, err := s.execute(ctx, j)
-	if err == nil && ctx.Err() == nil && j.OutputCapability == managedOutputCapability {
+	if err == nil && ctx.Err() == nil && !s.c.poolJobs() && j.OutputCapability == managedOutputCapability {
 		if outputErr := s.publishJobOutputs(ctx, j); outputErr != nil {
 			s.logger.Printf("runner delivery %s: optional managed output was not published; local copies were retained", j.ID)
 		}

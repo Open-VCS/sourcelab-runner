@@ -79,11 +79,14 @@ func (s *service) publishJobOutputs(ctx context.Context, j *job) error {
 }
 
 func (s *service) uploadJobOutput(ctx context.Context, j *job, kind string, raw []byte) error {
-	token, err := readSecret(s.c.RunnerToken, 4096)
+	if s.c.poolJobs() {
+		return errors.New("pooled jobs do not support managed output")
+	}
+	token, err := s.c.readRunnerToken()
 	if err != nil {
 		return errWorkerRevoked
 	}
-	url := strings.TrimRight(s.c.SourceLabURL, "/") + "/api/v1/ci/runner-job/" + j.ID + "/output/" + kind
+	url := strings.TrimRight(s.c.SourceLabURL, "/") + legacyWorkerPath + "/" + j.ID + "/output/" + kind
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, bytes.NewReader(raw))
 	if err != nil {
 		return err

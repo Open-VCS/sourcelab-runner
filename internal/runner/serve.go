@@ -40,17 +40,17 @@ func serve(ctx context.Context, c Config, logger *log.Logger) error {
 	if err := c.validate(); err != nil {
 		return err
 	}
-	token := c.StatusToken
-	if c.serverJobs() {
-		token = c.RunnerToken
+	if _, err := readSecret(c.LoreToken, 4096); err != nil {
+		return fmt.Errorf("native read credential: %w", err)
 	}
-	for _, f := range []struct {
-		name, path string
-		limit      int
-	}{{"native read", c.LoreToken, 4096}, {"job or status", token, 4096}} {
-		if _, err := readSecret(f.path, f.limit); err != nil {
-			return fmt.Errorf("%s credential: %w", f.name, err)
-		}
+	var jobTokenErr error
+	if c.serverJobs() {
+		_, jobTokenErr = c.readRunnerToken()
+	} else {
+		_, jobTokenErr = readSecret(c.StatusToken, 4096)
+	}
+	if jobTokenErr != nil {
+		return fmt.Errorf("job or status credential: %w", jobTokenErr)
 	}
 	if !c.pollsLore() && !c.serverJobs() {
 		if _, err := readSecret(c.WebhookSecret, 256); err != nil {

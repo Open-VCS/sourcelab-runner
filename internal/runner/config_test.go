@@ -39,3 +39,36 @@ func TestNativeCheckoutTransportValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestPoolWorkerConfigRequiresExplicitLeaseModeAndLocalOutputs(t *testing.T) {
+	c, _ := fixture(t)
+	c.Trigger, c.StatusToken, c.WebhookSecret, c.Branches = "server_pool_jobs", "", "", nil
+	c.RunnerToken, c.LoreToken = "/run/private/runner", "/run/private/lore"
+	c.LoreBinary, c.DockerBinary, c.DockerSocket = "/opt/lore/lore", "/usr/bin/docker", "/run/user/1000/docker.sock"
+	c.Image = "sha256:" + strings.Repeat("a", 64)
+	c.Command = []string{"make", "test"}
+	c.TimeoutSeconds, c.MemoryMiB, c.WorkMiB, c.CPUs = 120, 512, 128, 1
+	c.ArtifactMiB, c.RetainedMiB = 16, 128
+	if err := c.validate(); err != nil || !c.serverJobs() || !c.poolJobs() {
+		t.Fatalf("valid opt-in with local artifacts rejected: %v", err)
+	}
+	for _, edit := range []func(*Config){
+		func(c *Config) { c.StatusToken = "/run/private/status" },
+		func(c *Config) { c.WebhookSecret = "/run/private/webhook" },
+		func(c *Config) { c.Branches = []string{strings.Repeat("b", 32)} },
+		func(c *Config) { c.LoreURL = "lore://forge.example.test/team/project" },
+		func(c *Config) { c.Image = "latest" },
+		func(c *Config) { c.PublishLogs = true },
+		func(c *Config) { c.PublishArtifacts = true },
+	} {
+		invalid := c
+		edit(&invalid)
+		if err := invalid.validate(); err == nil {
+			t.Fatal("invalid pooled configuration accepted")
+		}
+	}
+	c.Command, c.RepositoryPipeline = nil, true
+	if err := c.validate(); err != nil {
+		t.Fatalf("opt-in pinned repository pipeline rejected: %v", err)
+	}
+}
