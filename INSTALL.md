@@ -33,10 +33,9 @@ Other compatible Linux setups can use the [tarball or source install](INSTALL_RE
 sudo /usr/bin/sourcelab-runner setup
 ```
 
-Setup uses the account that invoked `sudo`, creates the default config,
-token files and private state directory, and preserves existing files.
-For a different existing service account, add `-user <account>`. Setup
-does not grant Docker access or start services.
+Setup creates root-only config and token files without replacing existing
+files. The packaged systemd service gives Runner private, read-only copies
+when it starts. No login group is used.
 
 1. Open **Repository settings → Revision status → SourceLab runners**.
    Register a trusted branch with a check name like `ci/smoke`.
@@ -46,28 +45,23 @@ does not grant Docker access or start services.
 3. Run `sudoedit /etc/sourcelab-runner/runner.toml` and enter both repo IDs and
    the forge's HTTPS URL. For same-host plaintext Lore use
    `lore://127.0.0.1:41337/<actual-repo-path>`. A remote worker uses
-   `lores://`. If your forge uses a private CA, set `ca_file`.
-
-Use an account already authorised for your Docker socket. A rootful
-socket grants host-level control to that account, but jobs do not receive
-it or the tokens. On the forge host, leave contributor PR builds off.
+   `lores://`. For a private CA, see the [service reference](INSTALL_REFERENCE.md#service-credentials-and-docker-access).
 
 ## 3. Start and verify
 
-Pull the pinned smoke-test image once, then start the runner:
+[Authorise only the Runner service for the existing Docker socket](INSTALL_REFERENCE.md#service-credentials-and-docker-access).
+Do not enable contributor PR builds on a shared forge host.
 
 ```sh
-docker --host unix:///var/run/docker.sock pull \
-  docker.io/library/debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
-sourcelab-runner
+sudo docker pull docker.io/library/debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+sudo systemctl daemon-reload
+sudo systemctl enable --now sourcelab-runner.service
 ```
 
-Runner reads `/etc/sourcelab-runner/runner.toml` by default. Existing installs
-can keep a different config path with `-config`. For rootless Docker, use its
-socket in both the config and pull command. In SourceLab, confirm `ci/smoke` passes in **View jobs**, then
-switch to your real build image and command or
-[repository YAML](README.md#opt-in-to-a-repository-pipeline). Jobs have no
-network; preload project dependencies in the image.
+In SourceLab, confirm `ci/smoke` passes in **View jobs**. Then switch to your
+real build image and command or [repository YAML](README.md#opt-in-to-a-repository-pipeline).
+Jobs cannot download dependencies; prepare them in the image. Restart only
+Runner after editing settings or rotating tokens.
 
 ## Fedora RPM
 

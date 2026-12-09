@@ -1,0 +1,20 @@
+[Unit]
+Description=SourceLab Runner
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=sourcelab-runner
+DynamicUser=yes
+StateDirectory=sourcelab-runner
+StateDirectoryMode=0700
+LoadCredential=runner.toml:/etc/sourcelab-runner/runner.toml
+LoadCredential=runner-token:/etc/sourcelab-runner/runner-token
+LoadCredential=lore-token:/etc/sourcelab-runner/lore-token
+ExecStart=/usr/bin/sourcelab-runner -systemd
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

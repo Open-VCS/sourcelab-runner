@@ -9,8 +9,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/user"
-	"strconv"
 
 	"golang.org/x/sys/unix"
 )
@@ -20,72 +18,42 @@ var setupExample string
 
 func runSetup(args []string) error {
 	fs := flag.NewFlagSet("sourcelab-runner setup", flag.ContinueOnError)
-	name := fs.String("user", os.Getenv("SUDO_USER"), "existing non-root runner account")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: sudo sourcelab-runner setup [-user username]")
+		return errors.New("usage: sudo sourcelab-runner setup")
 	}
 	if os.Geteuid() != 0 {
-		return errors.New("setup needs root to prepare /etc and /var/lib; run it with sudo")
+		return errors.New("setup needs root to prepare /etc; run it with sudo")
 	}
-	if *name == "" {
-		return errors.New("specify the existing non-root runner account with -user")
-	}
-	account, err := user.Lookup(*name)
-	if err != nil {
-		return fmt.Errorf("look up runner account %q: %w", *name, err)
-	}
-	uid, uidErr := strconv.Atoi(account.Uid)
-	gid, gidErr := strconv.Atoi(account.Gid)
-	if uidErr != nil || gidErr != nil || uid <= 0 || gid <= 0 || uint64(uid) >= uint64(^uint32(0)) || uint64(gid) >= uint64(^uint32(0)) {
-		return errors.New("runner setup requires a non-root user and primary group")
-	}
-	if err := prepareSetup("/etc", "/var/lib", 0, uid, gid); err != nil {
+	if err := prepareSetup("/etc", 0, 0); err != nil {
 		return err
 	}
-	fmt.Printf("Runner files are ready for %s. Fill in /etc/sourcelab-runner/runner.toml and the two token files before starting Runner.\n", account.Username)
+	fmt.Println("Root-only Runner files are ready in /etc/sourcelab-runner. Fill in the config and tokens before enabling the service.")
 	return nil
 }
 
 const setupDir = "sourcelab-runner"
 
-func prepareSetup(configParent, stateParent string, administrator, runnerUID, runnerGID int) error {
+func prepareSetup(configParent string, administrator, adminGroup int) error {
 	configRoot, err := openSetupParent(configParent, administrator)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(configRoot)
-	stateRoot, err := openSetupParent(stateParent, administrator)
-	if err != nil {
-		return err
-	}
-	defer unix.Close(stateRoot)
-
-	config, err := openSetupDir(configRoot, setupDir, administrator, runnerGID, 0o750)
+	config, err := openSetupDir(configRoot, setupDir, administrator, adminGroup, 0o700)
 	if err != nil {
 		return fmt.Errorf("prepare configuration directory: %w", err)
 	}
 	defer unix.Close(config)
-	// The worker creates its state subdirectory itself. The setup process
-	// never follows a path inside a directory the worker can write to.
-	state, err := openSetupDir(stateRoot, setupDir, runnerUID, runnerGID, 0o700)
-	if err != nil {
-		return fmt.Errorf("prepare state directory: %w", err)
-	}
-	defer unix.Close(state)
 
-	for _, f := range []struct {
-		name, contents string
-		uid            int
-		mode           uint32
-	}{
-		{"runner.toml", setupExample, administrator, 0o640},
-		{"runner-token", "", runnerUID, 0o600},
-		{"lore-token", "", runnerUID, 0o600},
+	for _, f := range []struct{ name, contents string }{
+		{"runner.toml", setupExample},
+		{"runner-token", ""},
+		{"lore-token", ""},
 	} {
-		if err := publishSetupFile(config, f.name, f.contents, f.uid, runnerGID, f.mode); err != nil {
+		if err := publishSetupFile(config, f.name, f.contents, administrator, adminGroup, 0o600); err != nil {
 			return fmt.Errorf("prepare /etc/sourcelab-runner/%s: %w", f.name, err)
 		}
 	}

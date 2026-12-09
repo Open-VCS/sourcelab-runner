@@ -17,30 +17,47 @@ sha256sum -c "$archive.sha256" &&
   tar -xzf "$archive" -C "$HOME/sourcelab-runner"
 ```
 
-For a protected system install, first install the verified portable
-executables in a root-owned directory, then run that Runner's `setup`
-command with `sudo`. Follow the quick start's registration steps and set
-`lore_binary` to the installed `bin/lore`. Don't run an unpacked binary
-from a user-writable directory as root. For an unprivileged portable
-install, copy the example TOML, give it private token files and a writable
-state directory, and use `-config` to point to it.
+For a system install, install the verified binaries in a root-owned
+directory first, then copy the included `sourcelab-runner.service` to
+`/etc/systemd/system/` and adjust `ExecStart` and `lore_binary`. Follow the
+[quick start](INSTALL.md) after installing. Don't run an unpacked binary
+from a user-writable directory as root.
 
-The systemd example below uses the paths from the optional source-install
-walkthrough. If you installed a Debian or RPM package, use
-`/usr/bin/sourcelab-runner` in `ExecStart` and your actual config path.
-For the portable archive use its absolute `bin/sourcelab-runner` path.
+## Service credentials and Docker access
 
-This guide runs the worker as a separate, non-root service on the same
-Ubuntu ARM64 or amd64 host as SourceLab. It uses **server jobs**, not webhooks.
-The worker opens no listener. It makes outbound connections to the forge's
-HTTPS API and the stock Lore endpoint, even if those endpoints are on the
-same machine.
+The packaged service uses its own non-root identity and a private state
+directory managed by systemd. Config and tokens are root-owned at rest.
+The service does not read the originals directly: systemd supplies
+read-only credential copies. Setup and package upgrades do not change
+account memberships or grant access to any Docker socket.
 
-For the first installation, use a trusted test repository or branch. Keep
-PR jobs off on a shared host. A rootless container reduces exposure but is
-not a sufficient boundary for hostile contributors' code; move those jobs
-to a dedicated VM. Nothing below requires stopping SourceLab, replacing its
-Docker daemon, or sharing its volumes or Docker socket with jobs.
+For an existing standard rootful Docker socket, first confirm the group
+that owns the socket. If it is `docker` and you explicitly trust this
+runner with host-level Docker authority, run
+`sudo systemctl edit sourcelab-runner.service` and add:
+
+```ini
+[Service]
+SupplementaryGroups=docker
+```
+
+This applies to the service alone. Rootful Docker socket access is
+equivalent to host administrator access; use a separate worker for
+untrusted code. With a dedicated rootless Docker daemon, set the service's
+`User` to that daemon's dedicated account with `DynamicUser=no`, and point
+`docker_socket` to that daemon's socket. Use that socket to preload the
+job image. Never mount the socket in a build container.
+
+For a private forge CA, place a PEM bundle in
+`/etc/sourcelab-runner/forge-ca.pem`, set `ca_file` to that path, and add
+`LoadCredential=forge-ca.pem:/etc/sourcelab-runner/forge-ca.pem` in the unit
+override. Restart the service to reload the credential copies.
+
+If a prior manual install already uses those paths with different
+permissions, setup refuses to overwrite or reassign them. Stop the old
+runner and back up the existing files as root before moving to this
+service. Review alternate config paths and migrate them explicitly;
+package upgrades never move files.
 
 ## 1. Check the forge and host
 
@@ -168,137 +185,13 @@ The helper requires `curl` and the standard archive utilities. If the pins
 differ, use the matching official archive and confirm its published digest
 before extraction. Never rename a different Lore release to pass the check.
 
-## 4. Register a runner and prepare its inputs
+## 4. Run the installed service
 
-1. In SourceLab, open **Repository settings → Revision status → SourceLab
-   runners**. Register a trusted branch and a check name (for example
-   `ci/smoke`). Leave **Include pull requests** off for now. Record both
-   repository IDs and save the displayed runner token when it's shown.
-2. Create a separate **read-only repository Lore access token** for checkout.
-   Store each token in a separate private file. The following prompts read
-   tokens without echoing them or putting them in shell history. These commands
-   replace those files, so use them only for this registration.
-
-```sh
-for name in runner-token lore-token; do
-  secret="/etc/sourcelab-runner/$name"
-  as_runner bash -c 'umask 077; read -rsp "Paste $1: " token; printf "\n" >&2
-    test -n "$token" && printf "%s\n" "$token" > "$2" && chmod 0600 "$2"' \
-    _ "$name" "$secret"
-done
-```
-
-3. Preload an image on the **runner's rootless socket**. Below is the
-   digest-pinned Debian image used by Runner's real-Docker smoke test.
-   It has the tools for a smoke check, not your project's compiler or
-   dependencies. Save the printed local image ID for the TOML.
-
-```sh
-smoke_image=docker.io/library/debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
-as_runner docker --host "unix://$runner_socket" pull "$smoke_image"
-as_runner docker --host "unix://$runner_socket" image inspect --format '{{.Id}}' "$smoke_image"
-printf 'Runner socket: %s\n' "$runner_socket"
-```
-
-4. Create the configuration file on first install, then edit it. The
-   following guard keeps an existing file intact.
-
-```sh
-config=/etc/sourcelab-runner/runner.toml
-sudoedit "$config"
-```
-
-Replace the example URLs, IDs, image ID, and socket with your real values.
-For a private deployment CA, set `ca_file` to a PEM bundle readable by
-`slrunner` that trusts the forge HTTPS endpoint and the native endpoint if it uses TLS.
-Keep certificate verification enabled.
-
-```toml
-trigger = "server_jobs"
-state_directory = "/var/lib/sourcelab-runner/state"
-sourcelab_url = "https://forge.example.org"
-lore_url = "lore://127.0.0.1:41337/team/project"
-# If native Lore uses TLS: lore_url = "lores://forge.example.org:41337/team/project"
-# lore_auth_url = "https://auth.example.org"
-lore_binary = "/Services/sourcelab-runner/bin/lore"
-docker_binary = "/usr/bin/docker"
-docker_socket = "/run/user/1001/docker.sock"
-repository_id = "dfffa6d8-5cc3-4ff0-8bd1-3e7bd826328c"
-lore_repository_id = "9b1bb63bf15042d08d14824c9213e5fd"
-runner_token_file = "/etc/sourcelab-runner/runner-token"
-lore_token_file = "/etc/sourcelab-runner/lore-token"
-# ca_file = "/etc/sourcelab-runner/trusted-ca.pem"
-image = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-command = ["/bin/sh", "-ec", "printf '%s\\n' 'Runner smoke check passed'"]
-cpus = 1
-memory_mib = 512
-work_mib = 128
-timeout_seconds = 120
-```
-
-Omit `lore_auth_url` unless Lore advertises a separate authentication
-origin. If a large repository needs more than 128 MiB of build workspace,
-use a small disposable repository for this smoke test or size the job for
-that repository without starving the forge.
-
-## 5. Start the service and verify the first job
-
-Create `/var/lib/sourcelab-runner/.config/systemd/user/sourcelab-runner.service`
-as `slrunner` with these contents:
-
-```sh
-unit=/var/lib/sourcelab-runner/.config/systemd/user/sourcelab-runner.service
-as_runner install -d -m 0700 "$(dirname "$unit")"
-as_runner editor "$unit"
-```
-
-```ini
-[Unit]
-Description=SourceLab Runner
-Requires=docker.service
-After=docker.service
-
-[Service]
-ExecStart=/Services/sourcelab-runner/bin/sourcelab-runner -config /etc/sourcelab-runner/runner.toml
-Restart=on-failure
-RestartSec=5s
-
-[Install]
-WantedBy=default.target
-```
-
-```sh
-as_runner systemctl --user daemon-reload
-as_runner systemctl --user enable --now sourcelab-runner.service
-as_runner systemctl --user status sourcelab-runner.service
-as_runner journalctl --user -u sourcelab-runner.service -n 50 --no-pager
-```
-
-Open **SourceLab runners → View jobs**. A successful `ci/smoke` on the
-selected Lore revision proves queue access, native checkout and Docker
-execution. Check the runner's private job log under its state directory
-for `Runner smoke check passed`. SourceLab checks for new branch tips
-roughly once a minute; you can push a small test commit if there is no job.
-A success does **not** yet prove that your project builds.
-
-## 6. Switch from the smoke test to your project
-
-Preload a trusted, pinned build image with your project's tools and offline
-dependencies. Configure a fixed `command` or remove it and set
-`repository_pipeline = true` to use the committed `.sourcelab-ci.yml`.
-See the [supported YAML syntax](README.md#opt-in-to-a-repository-pipeline).
-Repository YAML cannot select a different image, reach the network or
-access host credentials. Stages run in sequence today.
-
-Restart **only the worker** after changing its TOML:
-
-```sh
-as_runner systemctl --user restart sourcelab-runner.service
-```
-
-Confirm a real test build passes before requiring its revision check. As a
-separate decision, enable PR builds only on a worker allowed to run that
-contributor code. Don't turn off any existing CI as part of the first trial.
+If building from source, use the repo's `packaging/sourcelab-runner.service`
+as above and point its `ExecStart` at your installed binary. For an
+existing dedicated rootless service account, configure the unit override
+before starting it. Follow the [quick start](INSTALL.md) for registration,
+root-only files and first job verification.
 
 ## If something fails
 
@@ -311,6 +204,6 @@ contributor code. Don't turn off any existing CI as part of the first trial.
 | Tool or dependency missing during the build | Rebuild the trusted image with the required tools/data; jobs intentionally run offline. |
 | Forge feels slow during builds | Stop the runner or reduce build resource limits; move it to a separate worker if the host still lacks headroom. |
 
-To pause, `as_runner systemctl --user stop sourcelab-runner.service`.
+To pause, `sudo systemctl stop sourcelab-runner.service`.
 To retire the worker, disable its service and revoke both tokens in
 SourceLab. Keep state, logs and artifacts until you no longer need them.
