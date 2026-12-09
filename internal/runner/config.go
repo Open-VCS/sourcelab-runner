@@ -20,32 +20,33 @@ import (
 
 // Configuration is trusted operator input, separate from the build checkout.
 type Config struct {
-	Listen           string   `toml:"listen"`
-	Trigger          string   `toml:"trigger"`
-	PollSeconds      int      `toml:"poll_interval_seconds"`
-	StateDirectory   string   `toml:"state_directory"`
-	SourceLabURL     string   `toml:"sourcelab_url"`
-	LoreURL          string   `toml:"lore_url"`
-	LoreAuthURL      string   `toml:"lore_auth_url"`
-	LoreBinary       string   `toml:"lore_binary"`
-	DockerBinary     string   `toml:"docker_binary"`
-	DockerSocket     string   `toml:"docker_socket"`
-	CAFile           string   `toml:"ca_file"`
-	RepositoryID     string   `toml:"repository_id"`
-	LoreRepositoryID string   `toml:"lore_repository_id"`
-	Branches         []string `toml:"branches"`
-	WebhookSecret    string   `toml:"webhook_secret_file"`
-	LoreToken        string   `toml:"lore_token_file"`
-	RunnerToken      string   `toml:"runner_token_file"`
-	StatusToken      string   `toml:"status_token_file"`
-	Image            string   `toml:"image"`
-	Command          []string `toml:"command"`
-	TimeoutSeconds   int      `toml:"timeout_seconds"`
-	MemoryMiB        int      `toml:"memory_mib"`
-	WorkMiB          int      `toml:"work_mib"`
-	CPUs             int      `toml:"cpus"`
-	ArtifactMiB      int      `toml:"artifact_mib"`
-	RetainedMiB      int      `toml:"artifact_retained_mib"`
+	Listen             string   `toml:"listen"`
+	Trigger            string   `toml:"trigger"`
+	PollSeconds        int      `toml:"poll_interval_seconds"`
+	StateDirectory     string   `toml:"state_directory"`
+	SourceLabURL       string   `toml:"sourcelab_url"`
+	LoreURL            string   `toml:"lore_url"`
+	LoreAuthURL        string   `toml:"lore_auth_url"`
+	LoreBinary         string   `toml:"lore_binary"`
+	DockerBinary       string   `toml:"docker_binary"`
+	DockerSocket       string   `toml:"docker_socket"`
+	CAFile             string   `toml:"ca_file"`
+	RepositoryID       string   `toml:"repository_id"`
+	LoreRepositoryID   string   `toml:"lore_repository_id"`
+	Branches           []string `toml:"branches"`
+	WebhookSecret      string   `toml:"webhook_secret_file"`
+	LoreToken          string   `toml:"lore_token_file"`
+	RunnerToken        string   `toml:"runner_token_file"`
+	StatusToken        string   `toml:"status_token_file"`
+	Image              string   `toml:"image"`
+	Command            []string `toml:"command"`
+	RepositoryPipeline bool     `toml:"repository_pipeline"`
+	TimeoutSeconds     int      `toml:"timeout_seconds"`
+	MemoryMiB          int      `toml:"memory_mib"`
+	WorkMiB            int      `toml:"work_mib"`
+	CPUs               int      `toml:"cpus"`
+	ArtifactMiB        int      `toml:"artifact_mib"`
+	RetainedMiB        int      `toml:"artifact_retained_mib"`
 }
 
 const maxConfig = 32 << 10
@@ -164,13 +165,15 @@ func (c Config) validate() error {
 		}
 		seen[id] = true
 	}
-	if !pinnedImage.MatchString(c.Image) || len(c.Command) == 0 || len(c.Command) > 32 || c.Command[0] == "" {
-		return errors.New("set a digest-pinned build image and operator command")
+	if !pinnedImage.MatchString(c.Image) {
+		return errors.New("set a digest-pinned build image")
 	}
-	for _, a := range c.Command {
-		if strings.ContainsRune(a, 0) || len(a) > 4096 {
-			return errors.New("invalid build command argument")
+	if c.RepositoryPipeline {
+		if !c.serverJobs() || len(c.Command) != 0 {
+			return errors.New("repository_pipeline requires server_jobs without an operator command")
 		}
+	} else if !validBuildCommand(c.Command) {
+		return errors.New("set a valid operator build command")
 	}
 	if c.TimeoutSeconds < 15 || c.TimeoutSeconds > 7200 || c.MemoryMiB < 128 || c.MemoryMiB > 32768 ||
 		c.WorkMiB < 64 || c.WorkMiB > c.MemoryMiB || c.CPUs < 1 || c.CPUs > 32 {

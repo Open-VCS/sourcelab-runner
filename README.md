@@ -202,3 +202,29 @@ operator workflow. Treat the contents as untrusted build output.
 - This is not a repository-controlled workflow engine, a runner fleet, or a hosted
   artifact store. It does not add web build logs, schedules, re-run buttons,
   or enforcement for direct native pushes. No pipeline YAML or shared runner fleet is provided.
+
+## Opt in to a repository pipeline
+
+In `server_jobs` mode only, set `repository_pipeline = true` in the runner's
+TOML and remove the operator `command`. Keep the operator-pinned image and all
+existing isolation limits. Opt in only on a dedicated runner prepared to run
+the repository contributors' code. The runner loads exactly the committed
+`.sourcelab-ci.yml` from the verified checkout for each leased revision:
+
+```yaml
+version: 1
+steps:
+  - [make, lint]
+  - [make, test]
+  - [make, build]
+```
+
+Steps run in order in one isolated container and stop on the first nonzero exit
+status. Arguments are literal strings; quote numeric/boolean-looking values and
+use an explicit `["/bin/sh", "-ec", "…"]` when a step intentionally needs a shell.
+A missing or invalid file fails the job rather than falling back to a host
+command. Version 1 accepts up to 16 nonempty steps (32 arguments per step)
+in a single YAML document up to 32 KiB. The file cannot set images, permissions,
+secrets, mounts, resource limits, networking or the Docker socket. Build logs
+and optional output continue to follow the runner's normal retention policy.
+This does not add named parallel jobs or a merge-request trigger.

@@ -277,7 +277,15 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 		}
 		return "failure", "SourceLab runner could not verify the exact Lore checkout", nil
 	}
-	err = s.build(ctx, s.c, *j, checkout, out)
+	buildConfig := s.c
+	if buildConfig.RepositoryPipeline {
+		buildConfig.Command, err = repositoryPipelineCommand(checkout)
+		if err != nil {
+			_, _ = fmt.Fprintln(out, err)
+			return "failure", "SourceLab runner rejected the pinned .sourcelab-ci.yml; see its local log", nil
+		}
+	}
+	err = s.build(ctx, buildConfig, *j, checkout, out)
 	if errors.Is(err, errDockerCleanup) {
 		cleanup = false
 		return "", "", err
