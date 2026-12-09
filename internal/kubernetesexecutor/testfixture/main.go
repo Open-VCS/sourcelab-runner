@@ -55,7 +55,7 @@ func probe(args []string) error {
 	if err := checkWorkLimit(); err != nil {
 		return err
 	}
-	if err := os.WriteFile("/sandbox-root-must-not-be-writable", []byte("bad"), 0600); !errors.Is(err, syscall.EROFS) {
+	if err := os.WriteFile("/rootfs-canary", []byte("bad"), 0600); !errors.Is(err, syscall.EROFS) {
 		return fmt.Errorf("root filesystem is not read-only: %w", err)
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")

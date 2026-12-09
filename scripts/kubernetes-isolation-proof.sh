@@ -75,6 +75,7 @@ kubectl label "node/$cluster-worker" sourcelab.dev.node-restriction.kubernetes.i
 
 CGO_ENABLED=0 go build -trimpath -o "$temp/fixture/sourcelab-job-gate" ./internal/kubernetesexecutor/testfixture
 cp internal/kubernetesexecutor/testfixture/Dockerfile "$temp/fixture/"
+touch "$temp/fixture/rootfs-canary"
 docker build --network=none -t "$fixture_tag" "$temp/fixture/"
 kind load docker-image --name "$cluster" "$fixture_tag"
 digest=$(docker exec "$cluster-worker" ctr -n k8s.io images ls | awk -v ref="$fixture_tag" '$1 == ref {print $3}')
