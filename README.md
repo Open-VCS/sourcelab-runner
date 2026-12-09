@@ -32,7 +32,8 @@ Queued-job mode requires no status token or webhook secret.
   checkout runs on that dedicated host before Docker starts and requires
   physical disk space. The runner cannot infer a safe quota for a repository.
 - Use the official [stock Lore release pinned by this runner](internal/runner/lore.version). The
-  web API must use HTTPS, and the native endpoint must use `lores://`. For
+  web API must use HTTPS. Use `lores://` across hosts, or `lore://` with a
+  literal loopback IP for a worker on the same host. For
   a private CA, provide a PEM bundle trusted both for the forge HTTPS API
   and the Lore connection. Verify the two endpoints are yours before
   provisioning credentials. If the stock Lore environment advertises a
@@ -75,6 +76,7 @@ trigger = "server_jobs"
 state_directory = "/var/lib/sourcelab-runner/project"
 sourcelab_url = "https://forge.example.org"
 lore_url = "lores://forge.example.org:41337/team/project"
+# Same host with plaintext Lore: lore_url = "lore://127.0.0.1:41337/team/project"
 # lore_auth_url = "https://forge.example.org"
 lore_binary = "/opt/lore/lore"
 docker_binary = "/usr/bin/docker"
