@@ -111,3 +111,24 @@ the proof topology. A skip is not a pass. Missing settings or missing positive
 controls fail the test; nothing creates the namespace or applies policy for you.
 The smoke probes are not a production credential/lease test or a comprehensive
 proof of every network path, multiple nodes, PID limits, memory or cancellation.
+
+### Hosted managed-namespace proof
+
+The hosted draft invokes `scripts/kubernetes-executor/policy.yaml.template` only
+after provisioning a throwaway cluster. The template is a test-specific,
+fail-closed policy, not a production installer. It fixes the namespace,
+controller and workload identities, image digest, RuntimeClass, CPU and memory
+budgets, writable volumes and time limits, and denies spec updates. The
+controller is given only Jobs create/get/list/watch/delete, Pods get/list/watch,
+Pods/log get and Pods/exec get/create in its own namespace. The extra exec GET
+is for a Kubernetes WebSocket upgrade; there are no attach or port-forward
+permissions. The Job and Pod create admission paths verify the actor
+independently of RBAC. The Pod only sees an immutable UID through the Downward
+API and receives no Kubernetes API credential.
+
+On a real deploy, operators remain responsible for protecting namespace labels,
+admission registration, service account role bindings and the dedicated worker
+configuration. A compromised Kubernetes control plane or namespace
+administration authority is outside the runner workload trust boundary. This
+test does not authorize accepting repository content, staging private Lore
+sources, or releasing a workload before lease validation.

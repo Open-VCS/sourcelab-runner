@@ -118,6 +118,24 @@ func TestDisposableCluster(t *testing.T) {
 			!bytes.Contains(output, []byte("only the dedicated controller")) {
 			t.Fatalf("wrong actor admission result: %v: %s", err, output)
 		}
+		var requested object
+		if err := json.Unmarshal(encoded, &requested); err != nil {
+			t.Fatal(err)
+		}
+		template := objectAt(objectAt(requested, "spec"), "template")
+		requestedPod, err := json.Marshal(object{
+			"apiVersion": "v1", "kind": "Pod",
+			"metadata": object{"name": "direct-pod-proof", "namespace": c.Namespace,
+				"annotations": objectAt(objectAt(template, "metadata"), "annotations")},
+			"spec": objectAt(template, "spec"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if output, err := run(ctx, requestedPod, "create", "--dry-run=server", "-f", "-"); err == nil ||
+			!bytes.Contains(output, []byte("only the dedicated controller")) {
+			t.Fatalf("wrong direct Pod admission result: %v: %s", err, output)
+		}
 		for name, change := range map[string][2]string{
 			"wrong pinned image": {c.Image, strings.Replace(c.Image, "fixture", "unapproved", 1)},
 			"wrong runtime":      {c.RuntimeClass, "unapproved"},

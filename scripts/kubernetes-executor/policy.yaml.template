@@ -52,7 +52,7 @@ spec:
         operations: ["CREATE", "UPDATE"]
       - apiGroups: [""]
         apiVersions: ["v1"]
-        resources: ["pods"]
+        resources: ["pods", "pods/ephemeralcontainers"]
         operations: ["CREATE", "UPDATE"]
   matchConditions:
     - name: exact-namespace
@@ -71,6 +71,8 @@ spec:
     - name: ps
       expression: variables.p.securityContext
   validations:
+    - expression: 'request.subResource != "ephemeralcontainers"'
+      message: ephemeral containers are not permitted in a runner workload
     - expression: >-
         request.operation != "UPDATE" || object.spec == oldObject.spec
       message: immutable runner workload spec
@@ -110,7 +112,8 @@ spec:
         variables.p.terminationGracePeriodSeconds == 10 &&
         (!has(variables.p.initContainers) || size(variables.p.initContainers) == 0) &&
         (!has(variables.p.ephemeralContainers) || size(variables.p.ephemeralContainers) == 0) &&
-        (!has(variables.p.imagePullSecrets) || size(variables.p.imagePullSecrets) == 0))
+        (!has(variables.p.imagePullSecrets) || size(variables.p.imagePullSecrets) == 0) &&
+        (!has(variables.p.resourceClaims) || size(variables.p.resourceClaims) == 0))
       message: unexpected runner network, scheduling, runtime or workload identity
     - expression: >-
         request.operation != "CREATE" ||
@@ -154,6 +157,7 @@ spec:
         m.name in ["work", "artifacts", "tmp"] && !has(m.subPath) &&
         !has(m.subPathExpr) && !has(m.mountPropagation)) &&
         variables.c.resources.requests == variables.c.resources.limits &&
+        (!has(variables.c.resources.claims) || size(variables.c.resources.claims) == 0) &&
         size(variables.c.resources.limits) == 3 &&
         quantity(variables.c.resources.limits.cpu).compareTo(quantity("500m")) == 0 &&
         quantity(variables.c.resources.limits.memory).compareTo(quantity("1Gi")) == 0 &&
