@@ -145,7 +145,6 @@ apply_proof_policy() {
     [[ $pin =~ ^registry\.invalid/proof/(fixture|staged)@sha256:[0-9a-f]{64}$ ]]
     case $profile in
         fixture) cpu=500m; mem=1Gi; artifacts=64Mi; tmp=16Mi; deadline=90; ttl=60 ;;
-        managed) cpu=1000m; mem=768Mi; artifacts=1Mi; tmp=32Mi; deadline=120; ttl=300 ;;
         *) echo "invalid proof policy profile" >&2; return 1 ;;
     esac
     sed -e "s|__IMAGE_DIGEST__|$pin|g" -e "s|__CPU__|$cpu|g" -e "s|__MEMORY__|$mem|g" \

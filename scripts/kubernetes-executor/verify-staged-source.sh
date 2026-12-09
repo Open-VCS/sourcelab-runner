@@ -3,8 +3,32 @@
 verify_staged_source() {
     local dir=$temp/staged-image tag=registry.invalid/proof/staged:v1 staged_digest staged_image
     mkdir "$dir"
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
-        -o "$dir/sourcelab-job-gate" ./cmd/sourcelab-job-gate
+    if [[ -n ${SOURCELAB_PROOF_GATE_BINARY:-} || -n ${SOURCELAB_PROOF_GATE_SHA256:-} ]]; then
+        local path=${SOURCELAB_PROOF_GATE_BINARY:-} sha=${SOURCELAB_PROOF_GATE_SHA256:-}
+        if [[ $path != /* || ! -f $path || -L $path || $(realpath -e -- "$path") != "$path" ||
+              ! $sha =~ ^[a-f0-9]{64}$ ]]; then
+            echo "Prebuilt gate proof requires a canonical absolute regular file and its SHA-256" >&2
+            return 1
+        fi
+        local size
+        size=$(stat -c %s -- "$path")
+        if (( size < 1024 || size > 67108864 )); then
+            echo "Prebuilt gate proof image outside accepted binary size" >&2
+            return 1
+        fi
+        cp -- "$path" "$dir/sourcelab-job-gate"
+        printf '%s  %s\n' "$sha" "$dir/sourcelab-job-gate" | sha256sum --check --strict
+        if ! readelf -hW "$dir/sourcelab-job-gate" | grep -Eq 'Machine:.*Advanced Micro Devices X86-64' ||
+            ! readelf -hW "$dir/sourcelab-job-gate" | grep -Eq 'Class:.*ELF64' ||
+            readelf -lW "$dir/sourcelab-job-gate" | grep -Eq '(^|[[:space:]])INTERP([[:space:]]|$)' ||
+            readelf -dW "$dir/sourcelab-job-gate" | grep -q NEEDED; then
+            echo "Prebuilt gate must be a static Linux amd64 ELF" >&2
+            return 1
+        fi
+    else
+        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+            -o "$dir/sourcelab-job-gate" ./cmd/sourcelab-job-gate
+    fi
     cp scripts/kubernetes-executor/Dockerfile.gate-proof "$dir/Dockerfile"
     docker build --network=none -t "$tag" "$dir"
     kind load docker-image --name "$cluster" "$tag"
@@ -14,7 +38,14 @@ verify_staged_source() {
     docker exec "$cluster-worker" ctr -n k8s.io images tag "$tag" "$staged_image"
 
     [[ $staged_image =~ ^registry\.invalid/proof/staged@sha256:[0-9a-f]{64}$ ]]
-    apply_proof_policy "$staged_image" managed
+    # Activate the product renderer while the old policy still denies the
+    # new image, then remove the fixture policy. No unguarded transition.
+    bash scripts/kubernetes-executor/render-managed-policy.sh \
+        "$ns" ci-controller ci-workload proof-isolated isolated "$staged_image" \
+        system:serviceaccount:kube-system:job-controller |
+        kubectl apply --validate=strict -f -
+    kubectl delete validatingadmissionpolicybinding sourcelab-proof-immutable-workloads
+    kubectl delete validatingadmissionpolicy sourcelab-proof-immutable-workloads
     (
         umask 077
         kubectl config view --minify --flatten --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' |

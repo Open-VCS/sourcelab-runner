@@ -136,7 +136,7 @@ sources, or releasing a workload before lease validation.
 ### Managed gate and external stock Lore integration callback
 
 Set `SOURCELAB_TEST_ACTUAL_KUBE_GATE=1` when running the provisioning script.
-The second phase builds the real fixed gate and pins its digest in a distinct
+The second phase builds the real fixed gate and uses the production policy renderer to pin its digest in a distinct
 managed resource policy (1 CPU, 768 MiB memory, 256 MiB work, 128 MiB ephemeral
 storage, 32 MiB temp, 1 MiB artifacts, 120s deadline, 300s finished TTL), then
 tests staged synthetic source and lease refusal on the disposable cluster.
@@ -160,3 +160,10 @@ credential file paths, not credential values), and matching
 `ci-workload`. The callback executes the given argv directly, not via eval.
 The trap removes the cluster and files when the callback exits. Never run
 this with production credentials or in a context derived from untrusted code.
+
+For a cross-repository test of the exact product binary, provide both
+`SOURCELAB_PROOF_GATE_BINARY` (canonical absolute path to a fixture-owned
+regular, static Linux amd64 ELF, 1 KiB to 64 MiB) and
+`SOURCELAB_PROOF_GATE_SHA256` (lowercase SHA-256 of that binary). The proof
+verifies the copied binary before building the immutable OCI image. This is an
+operator/test-side override, not a repository job or user-facing option.

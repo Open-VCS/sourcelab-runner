@@ -24,4 +24,10 @@ jobs:
       - name: Verify actual Kubernetes Job with gVisor network disabled
         env:
           SOURCELAB_TEST_ACTUAL_KUBE_GATE: "1"
-        run: bash scripts/kubernetes-isolation-proof.sh
+        run: |
+          set -euo pipefail
+          gate="$RUNNER_TEMP/sourcelab-job-gate"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$gate" ./cmd/sourcelab-job-gate
+          SOURCELAB_PROOF_GATE_BINARY="$gate" \
+          SOURCELAB_PROOF_GATE_SHA256="$(sha256sum "$gate" | cut -d' ' -f1)" \
+            bash scripts/kubernetes-isolation-proof.sh
