@@ -71,7 +71,7 @@ spec:
     - name: ps
       expression: variables.p.securityContext
   validations:
-    - expression: 'request.subResource != "ephemeralcontainers"'
+    - expression: '!has(request.subResource) || request.subResource != "ephemeralcontainers"'
       message: ephemeral containers are not permitted in a runner workload
     - expression: >-
         request.operation != "UPDATE" || object.spec == oldObject.spec
