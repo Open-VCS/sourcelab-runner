@@ -139,6 +139,8 @@ configuration and restart it; pending builds still use the existing
 branch-scope check before starting. A saved receipt prevents rerunning the
 same pin within retained history.
 
+See [optional forge-managed job outputs](MANAGED_OUTPUTS.md) for opt-in uploads on compatible servers.
+
 ## Optional local build artifacts
 
 Set `artifact_mib` to 1–256 to enable local artifacts; the default is 0.

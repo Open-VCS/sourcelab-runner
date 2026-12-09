@@ -19,12 +19,13 @@ var (
 )
 
 type serverAssignment struct {
-	ID           string `json:"id"`
-	Lease        string `json:"lease"`
-	RepositoryID string `json:"repository_id"`
-	NativeID     string `json:"native_repository_id"`
-	Branch       string `json:"branch_id"`
-	Revision     string `json:"revision"`
+	ID               string `json:"id"`
+	Lease            string `json:"lease"`
+	RepositoryID     string `json:"repository_id"`
+	NativeID         string `json:"native_repository_id"`
+	Branch           string `json:"branch_id"`
+	Revision         string `json:"revision"`
+	OutputCapability string `json:"output_capability"`
 }
 
 func (s *service) callJobAPI(ctx context.Context, action, id, lease, result string, out *serverAssignment) error {
@@ -75,7 +76,7 @@ func (s *service) claim(ctx context.Context) error {
 		return errors.New("job assignment does not match this runner's verified repository")
 	}
 	now := s.now().UTC()
-	return s.q.enqueueJob(job{ID: a.ID, Lease: a.Lease, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}, now)
+	return s.q.enqueueJob(job{ID: a.ID, Lease: a.Lease, OutputCapability: a.OutputCapability, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}, now)
 }
 
 func (s *service) executeLeased(parent context.Context, j *job) (string, string, error) {
@@ -103,6 +104,11 @@ func (s *service) executeLeased(parent context.Context, j *job) (string, string,
 		}
 	}()
 	state, msg, err := s.execute(ctx, j)
+	if err == nil && ctx.Err() == nil && j.OutputCapability == managedOutputCapability {
+		if outputErr := s.publishJobOutputs(ctx, j); outputErr != nil {
+			s.logger.Printf("runner delivery %s: optional managed output was not published; local copies were retained", j.ID)
+		}
+	}
 	cancel()
 	<-done
 	return state, msg, err
