@@ -23,6 +23,7 @@ jobs:
       - name: Format, vet and test
         run: |
           test -z "$(gofmt -l cmd internal)"
+          bash scripts/kubernetes-executor/render-managed-policy-test.sh
           go vet ./...
           go test -race -count=1 ./...
       - name: Verify service-only credentials on systemd

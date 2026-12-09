@@ -8,6 +8,13 @@ operator's command in an isolated Docker container. SourceLab owns job
 assignment and status; this mode opens no listener and does not scan Lore
 branches on the runner.
 
+Shared workers can register at instance, team or repository scope, match
+all required job tags, and load the pipeline from the exact verified Lore
+revision. Use [the packaged Docker quick start](INSTALL.md) or the
+[isolated Kubernetes setup](KUBERNETES-EXECUTOR-SETUP.md). The Kubernetes
+controller itself does not need a Docker socket.
+
+
 The forge must support the runner job API. In **Repository settings →
 Revision status → SourceLab runners**, select the branch and check context,
 register the runner, then save the token to a private file. Continue to use a

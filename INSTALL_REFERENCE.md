@@ -33,8 +33,9 @@ account memberships or grant access to any Docker socket.
 
 For an existing standard rootful Docker socket, first confirm the group
 that owns the socket. If it is `docker` and you explicitly trust this
-runner with host-level Docker authority, run
-`sudo systemctl edit sourcelab-runner.service` and add:
+runner with host-level Docker authority, edit its unit with
+`sudo systemctl edit sourcelab-runner-shared.service` for a shared worker or
+`sudo systemctl edit sourcelab-runner.service` for a legacy worker, and add:
 
 ```ini
 [Service]
