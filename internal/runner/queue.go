@@ -277,6 +277,9 @@ func (q *queue) replace(j job) error {
 }
 
 func (c Config) queueScopeSuffix() string {
+	if c.kubernetesExecutor() {
+		return "\x00" + c.Trigger + "\x00" + c.CheckoutCredentialDirectory + "\x00kubernetes\x00" + c.Kubernetes.APIOrigin + "\x00" + c.Kubernetes.Namespace
+	}
 	if c.sharedJobs() {
 		return "\x00" + c.Trigger + "\x00" + c.CheckoutCredentialDirectory
 	}

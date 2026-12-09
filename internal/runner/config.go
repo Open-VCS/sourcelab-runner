@@ -20,8 +20,10 @@ import (
 
 // Configuration is trusted operator input, separate from the build checkout.
 type Config struct {
-	CheckoutCredentialDirectory string `toml:"checkout_credential_directory"`
-	RepositoryPipeline          bool   `toml:"repository_pipeline"`
+	Executor                    string            `toml:"executor"`
+	Kubernetes                  *KubernetesConfig `toml:"kubernetes"`
+	CheckoutCredentialDirectory string            `toml:"checkout_credential_directory"`
+	RepositoryPipeline          bool              `toml:"repository_pipeline"`
 
 	Listen           string   `toml:"listen"`
 	Trigger          string   `toml:"trigger"`
@@ -74,9 +76,12 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, errors.New("cannot read runner config")
 	}
-	c := Config{Listen: "127.0.0.1:9088", PollSeconds: 60, TimeoutSeconds: 900, MemoryMiB: 2048, WorkMiB: 1024, CPUs: 2, RetainedMiB: 512, DockerSocket: "/var/run/docker.sock"}
+	c := Config{Listen: "127.0.0.1:9088", PollSeconds: 60, TimeoutSeconds: 900, MemoryMiB: 2048, WorkMiB: 1024, CPUs: 2, RetainedMiB: 512}
 	if err := toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c); err != nil {
 		return Config{}, errors.New("invalid runner TOML or unknown setting")
+	}
+	if !c.kubernetesExecutor() && c.DockerSocket == "" {
+		c.DockerSocket = "/var/run/docker.sock"
 	}
 	if c.Trigger == "" {
 		c.Trigger = serverJobsTrigger
@@ -139,7 +144,17 @@ func nativeRepositoryURL(raw string) bool {
 	return net.ParseIP(u.Hostname()).IsLoopback()
 }
 
+func cleanConfigPath(p string) bool {
+	return filepath.IsAbs(p) && filepath.Clean(p) == p && !strings.ContainsAny(p, ",\r\n\x00")
+}
+
 func (c Config) validate() error {
+	if c.Executor != "" && c.Executor != "docker" && !c.kubernetesExecutor() {
+		return errors.New("executor must be docker or kubernetes")
+	}
+	if !c.kubernetesExecutor() && c.Kubernetes != nil {
+		return errors.New("kubernetes settings require the Kubernetes executor")
+	}
 	switch c.Trigger {
 	case serverJobsTrigger, serverPoolJobsTrigger, sharedJobsTrigger:
 		if c.StatusToken != "" || c.WebhookSecret != "" || len(c.Branches) != 0 {
@@ -176,7 +191,10 @@ func (c Config) validate() error {
 	if !origin(c.authURL(), "https", false) && !loopbackOrigin(c.authURL()) {
 		return errors.New("Lore auth must use an HTTPS origin (HTTP only on loopback)")
 	}
-	paths := []string{c.StateDirectory, c.LoreBinary, c.DockerBinary, c.DockerSocket}
+	paths := []string{c.StateDirectory, c.LoreBinary}
+	if !c.kubernetesExecutor() {
+		paths = append(paths, c.DockerBinary, c.DockerSocket)
+	}
 	if c.sharedJobs() {
 		paths = append(paths, c.CheckoutCredentialDirectory)
 	} else {
@@ -191,7 +209,7 @@ func (c Config) validate() error {
 		paths = append(paths, c.WebhookSecret)
 	}
 	for _, p := range paths {
-		if !filepath.IsAbs(p) || filepath.Clean(p) != p || strings.ContainsAny(p, ",\r\n\x00") {
+		if !cleanConfigPath(p) {
 			return errors.New("state, executable and secret paths must be clean absolute paths without commas")
 		}
 	}
@@ -232,6 +250,9 @@ func (c Config) validate() error {
 		c.RetainedMiB < 0 || c.RetainedMiB > 16384 ||
 		c.ArtifactMiB > 0 && c.RetainedMiB < c.ArtifactMiB+artifactOverheadMiB {
 		return errors.New("invalid per-build or retained artifact limit")
+	}
+	if c.kubernetesExecutor() {
+		return c.validateKubernetesConfig()
 	}
 	return nil
 }

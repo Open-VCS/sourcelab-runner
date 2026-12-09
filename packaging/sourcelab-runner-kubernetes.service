@@ -1,0 +1,25 @@
+[Unit]
+Description=SourceLab Kubernetes Runner
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=sourcelab-runner-kubernetes
+DynamicUser=yes
+StateDirectory=sourcelab-runner-kubernetes
+StateDirectoryMode=0700
+LoadCredential=runner.toml:/etc/sourcelab-runner/kubernetes.toml
+LoadCredential=runner-token:/etc/sourcelab-runner/kubernetes-runner-token
+LoadCredential=kubernetes-controller-token:/etc/sourcelab-runner/kubernetes-controller-token
+LoadCredential=kubernetes-ca.pem:/etc/sourcelab-runner/kubernetes-ca.pem
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+TemporaryFileSystem=/run/sourcelab-runner-checkout:noswap,nodev,nosuid,noexec,size=64M,mode=1777
+ExecStart=/bin/sh -ec 'mkdir -m 0700 /run/sourcelab-runner-checkout/private; exec /usr/bin/sourcelab-runner -systemd'
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

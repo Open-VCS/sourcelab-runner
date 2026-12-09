@@ -39,6 +39,26 @@ jobs:
               test ! -r "$ORIGINAL"
               test "$(cat "$CREDENTIALS_DIRECTORY/probe")" = fixture
             '
+      - name: Verify packaged Kubernetes service
+        run: |
+          set -euo pipefail
+          systemd-analyze verify packaging/sourcelab-runner-kubernetes.service
+          dir="$RUNNER_TEMP/kubernetes-credentials"
+          sudo install -d -o root -g root -m 0700 "$dir"
+          for item in kubernetes-controller-token kubernetes-ca.pem; do
+            sudo install -o root -g root -m 0600 /dev/null "$dir/$item"
+          done
+          sudo systemd-run --quiet --wait --pipe --collect \
+            --property=DynamicUser=yes \
+            --property="LoadCredential=kubernetes-controller-token:$dir/kubernetes-controller-token" \
+            --property="LoadCredential=kubernetes-ca.pem:$dir/kubernetes-ca.pem" \
+            --setenv="ORIGINAL=$dir" /bin/sh -ec '
+              test "$(id -u)" -ne 0
+              for item in kubernetes-controller-token kubernetes-ca.pem; do
+                test ! -r "$ORIGINAL/$item"
+                test "$(stat -c "%u:%a:%h" "$CREDENTIALS_DIRECTORY/$item")" = "$(id -u):400:1"
+              done
+            '
       - name: Execute a runner job using real Docker
         run: |
           set -euo pipefail
@@ -103,6 +123,8 @@ jobs:
           ./usr/lib/sourcelab-runner/lore --version
           cmp ./usr/bin/sourcelab-runner "$RUNNER_TEMP/unpacked-bundle/bin/sourcelab-runner"
           cmp ./usr/lib/sourcelab-runner/lore "$RUNNER_TEMP/unpacked-bundle/bin/lore"
+          cmp ./usr/lib/systemd/system/sourcelab-runner-kubernetes.service "$RUNNER_TEMP/unpacked-bundle/sourcelab-runner-kubernetes.service"
+          cmp ./usr/share/doc/sourcelab-runner/runner.kubernetes.example.toml "$RUNNER_TEMP/unpacked-bundle/runner.kubernetes.example.toml"
       - name: Build and verify Fedora RPM
         env:
           RUNNER_TARGET_ARCH: ${{ matrix.arch }}
@@ -142,6 +164,11 @@ jobs:
               test "$(stat -c "%u:%g:%a" "$etc/$item")" = "0:0:600"
             done
             test -f /usr/lib/systemd/system/sourcelab-runner.service
+            test -f /usr/lib/systemd/system/sourcelab-runner-kubernetes.service
+            /usr/bin/sourcelab-runner setup --kubernetes
+            for item in kubernetes.toml kubernetes-runner-token kubernetes-controller-token kubernetes-ca.pem; do
+              test "$(stat -c "%u:%g:%a" "$etc/$item")" = "0:0:600"
+            done
             printf "existing operator config\n" > "$etc/runner.toml"
             printf "test fixture private token\n" > "$etc/runner-token"
             sha256sum "$etc"/{runner.toml,runner-token} > /tmp/state.sha256

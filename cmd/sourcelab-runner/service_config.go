@@ -31,6 +31,13 @@ func loadServiceConfig(credentials string) (runner.Config, error) {
 		return cfg, errors.New("the packaged systemd service supports only SourceLab-managed job queues")
 	}
 	cfg.RunnerToken = filepath.Join(credentials, "runner-token")
+	if cfg.Executor == "kubernetes" {
+		if cfg.Kubernetes.CAFile != "/etc/sourcelab-runner/kubernetes-ca.pem" || cfg.Kubernetes.TokenFile != "/etc/sourcelab-runner/kubernetes-controller-token" {
+			return cfg, errors.New("Kubernetes systemd mode requires its packaged dedicated controller credentials")
+		}
+		cfg.Kubernetes.CAFile = filepath.Join(credentials, "kubernetes-ca.pem")
+		cfg.Kubernetes.TokenFile = filepath.Join(credentials, "kubernetes-controller-token")
+	}
 	if cfg.CAFile == "/etc/sourcelab-runner/forge-ca.pem" {
 		cfg.CAFile = filepath.Join(credentials, "forge-ca.pem")
 	}

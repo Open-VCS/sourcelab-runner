@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Open-VCS/sourcelab-runner/internal/kubernetesexecutor"
 	"io"
 	"log"
 	"net"
@@ -30,7 +31,8 @@ type service struct {
 
 	// Tests may substitute a disposable build executor; the production
 	// listener always uses the fixed Docker policy.
-	build func(context.Context, Config, job, string, io.Writer) error
+	build      func(context.Context, Config, job, string, io.Writer) error
+	kubernetes *kubernetesBackend
 }
 
 func serve(ctx context.Context, c Config, logger *log.Logger) error {
@@ -73,10 +75,16 @@ func serve(ctx context.Context, c Config, logger *log.Logger) error {
 	if err := checkLoreVersion(ctx, c); err != nil {
 		return err
 	}
-	if err := checkDocker(ctx, c); err != nil {
+	kube, err := c.setupKubernetes(ctx)
+	if err != nil {
 		return err
 	}
-	s := &service{c: c, q: q, client: client, wake: make(chan struct{}, 1), logger: logger, now: time.Now, build: dockerBuild}
+	if kube == nil {
+		if err := checkDocker(ctx, c); err != nil {
+			return err
+		}
+	}
+	s := &service{c: c, q: q, client: client, wake: make(chan struct{}, 1), logger: logger, now: time.Now, build: dockerBuild, kubernetes: kube}
 	if c.serverJobs() {
 		s.logger.Print("SourceLab runner requesting jobs over outbound HTTPS")
 		return s.work(ctx)
@@ -180,6 +188,7 @@ func (s *service) work(ctx context.Context) error {
 	for ctx.Err() == nil {
 		j, ok := s.q.next(s.now())
 		if !ok {
+
 			if s.c.serverJobs() {
 				err := s.claim(ctx)
 				if errors.Is(err, errWorkerRevoked) {
@@ -221,6 +230,9 @@ func (s *service) work(ctx context.Context) error {
 			}
 			j.State, j.Updated = "reporting", s.now().UTC()
 		case "building":
+			if s.kubernetes != nil {
+				return kubernetesexecutor.ErrCleanupUnverified
+			}
 			// A former process may have launched a container but cannot
 			// prove the exit result. Do not claim success or re-run it.
 			if err := dockerCleanup(s.c, containerName(s.c.StateDirectory, j.ID)); err != nil {
@@ -254,6 +266,9 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 	if !s.c.serverJobs() && !slices.Contains(s.c.Branches, j.Branch) {
 		return "cancelled", "Branch is no longer enabled in the runner", nil
 	}
+	if s.kubernetes != nil && !s.eligibleKubernetesJob(*j) {
+		return "failure", "Kubernetes backend rejected the job scope or immutable lease", nil
+	}
 	ctx, cancel := context.WithTimeout(parent, s.c.timeout())
 	defer cancel()
 	scratch := filepath.Join(s.q.dir, j.key()+".work")
@@ -282,14 +297,24 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 		return "failure", "SourceLab runner could not verify the exact Lore checkout", nil
 	}
 	buildConfig := s.c
-	if buildConfig.RepositoryPipeline {
+	if buildConfig.RepositoryPipeline && s.kubernetes == nil {
 		buildConfig.Command, err = repositoryPipelineCommand(checkout)
 		if err != nil {
 			_, _ = fmt.Fprintln(out, err)
 			return "failure", "SourceLab runner rejected the pinned .sourcelab-ci.yml; see its local log", nil
 		}
 	}
-	err = s.build(ctx, buildConfig, *j, checkout, out)
+	if s.kubernetes != nil {
+		err = s.buildKubernetes(ctx, *j, checkout, scratch, out)
+	} else {
+		err = s.build(ctx, buildConfig, *j, checkout, out)
+	}
+	if errors.Is(err, kubernetesexecutor.ErrCleanupUnverified) {
+		return "", "", err
+	}
+	if s.kubernetes != nil && errors.Is(err, errJobLeaseLost) {
+		return "cancelled", "SourceLab could not confirm the Kubernetes job lease", nil
+	}
 	if errors.Is(err, errDockerCleanup) {
 		cleanup = false
 		return "", "", err

@@ -19,20 +19,28 @@ var setupExample string
 //go:embed runner.shared.example.toml
 var sharedSetupExample string
 
+//go:embed runner.kubernetes.example.toml
+var kubernetesSetupExample string
+
 func runSetup(args []string) error {
 	fs := flag.NewFlagSet("sourcelab-runner setup", flag.ContinueOnError)
 	shared := fs.Bool("shared", false, "prepare separate instance/team Runner files")
+	kube := fs.Bool("kubernetes", false, "prepare separate shared Kubernetes Runner files")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 {
-		return errors.New("usage: sudo sourcelab-runner setup [--shared]")
+	if fs.NArg() != 0 || *shared && *kube {
+		return errors.New("usage: sudo sourcelab-runner setup [--shared | --kubernetes]")
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("setup needs root to prepare /etc; run it with sudo")
 	}
-	if err := prepareSetupMode("/etc", 0, 0, *shared); err != nil {
+	if err := prepareSetupFiles("/etc", 0, 0, *shared, *kube); err != nil {
 		return err
+	}
+	if *kube {
+		fmt.Println("Root-only Kubernetes Runner files are ready in /etc/sourcelab-runner. Configure the Kubernetes worker and its three credential files before starting it.")
+		return nil
 	}
 	if *shared {
 		fmt.Println("Root-only shared Runner files are ready in /etc/sourcelab-runner. Configure shared.toml and shared-runner-token before enabling sourcelab-runner-shared.service.")
@@ -49,6 +57,10 @@ func prepareSetup(configParent string, administrator, adminGroup int) error {
 }
 
 func prepareSetupMode(configParent string, administrator, adminGroup int, shared bool) error {
+	return prepareSetupFiles(configParent, administrator, adminGroup, shared, false)
+}
+
+func prepareSetupFiles(configParent string, administrator, adminGroup int, shared, kube bool) error {
 	configRoot, err := openSetupParent(configParent, administrator)
 	if err != nil {
 		return err
@@ -68,6 +80,9 @@ func prepareSetupMode(configParent string, administrator, adminGroup int, shared
 	}
 	if shared {
 		files = []setupFile{{"shared.toml", sharedSetupExample}, {"shared-runner-token", ""}}
+	}
+	if kube {
+		files = []setupFile{{"kubernetes.toml", kubernetesSetupExample}, {"kubernetes-runner-token", ""}, {"kubernetes-controller-token", ""}, {"kubernetes-ca.pem", ""}}
 	}
 	for _, f := range files {
 		if err := publishSetupFile(config, f.name, f.contents, administrator, adminGroup, 0o600); err != nil {

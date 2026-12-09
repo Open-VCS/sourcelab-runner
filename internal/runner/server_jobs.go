@@ -43,9 +43,16 @@ func (s *service) callJobAPI(ctx context.Context, action, id, lease, result stri
 		// and the only executor this worker runs. No job or operator TOML
 		// setting can advertise an executor this process does not provide.
 		if runtime.GOOS != "linux" {
-			return errors.New("shared runner claim requires the Linux Docker executor")
+			return errors.New("shared runner claim requires a Linux worker")
 		}
-		fields = map[string]string{"action": action, "executor": "docker", "os": runtime.GOOS, "arch": runtime.GOARCH}
+		executor, arch := "docker", runtime.GOARCH
+		if s.c.kubernetesExecutor() {
+			if s.kubernetes == nil || !s.kubernetes.ready {
+				return errors.New("Kubernetes startup admission not verified")
+			}
+			executor, arch = "kubernetes", kubernetesWorkloadArch
+		}
+		fields = map[string]string{"action": action, "executor": executor, "os": "linux", "arch": arch}
 	}
 	if action == "checkout" {
 		if !s.c.sharedJobs() || !uuidID(id) || !uuidID(lease) {
@@ -91,6 +98,7 @@ func (s *service) callJobAPI(ctx context.Context, action, id, lease, result stri
 }
 
 func (s *service) claim(ctx context.Context) error {
+
 	var a serverAssignment
 	if err := s.callJobAPI(ctx, "claim", "", "", "", &a); err != nil {
 		return err

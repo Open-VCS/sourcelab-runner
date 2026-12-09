@@ -64,7 +64,8 @@ AutoReqProv: no
 
 %description
 Standalone SourceLab Runner with the matching official Lore CLI. Requires
-an operator-configured Docker daemon. No service is started on install.
+an operator-configured Docker daemon or admitted Kubernetes executor.
+No service starts on install.
 
 %install
 mkdir -p "%{buildroot}"
@@ -76,9 +77,11 @@ tar --no-same-owner -xf "%{SOURCE0}" -C "%{buildroot}"
 /usr/lib/sourcelab-runner/lore
 /usr/lib/systemd/system/sourcelab-runner.service
 /usr/lib/systemd/system/sourcelab-runner-shared.service
+/usr/lib/systemd/system/sourcelab-runner-kubernetes.service
 %dir /usr/share/doc/sourcelab-runner
 %doc /usr/share/doc/sourcelab-runner/runner.example.toml
 %doc /usr/share/doc/sourcelab-runner/runner.shared.example.toml
+%doc /usr/share/doc/sourcelab-runner/runner.kubernetes.example.toml
 %license /usr/share/licenses/sourcelab-runner
 SPEC
 

@@ -202,3 +202,28 @@ func TestSharedServiceConfigDoesNotLoadStaticLoreToken(t *testing.T) {
 		t.Fatal("shared service accepted unrelated credential workspace")
 	}
 }
+
+func TestKubernetesSetupPrivatelyProvisionsSeparateCredentials(t *testing.T) {
+	parent := t.TempDir()
+	if err := prepareSetupFiles(parent, os.Geteuid(), os.Getegid(), false, true); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(parent, setupDir)
+	for _, name := range []string{"kubernetes.toml", "kubernetes-runner-token", "kubernetes-controller-token", "kubernetes-ca.pem"} {
+		st, err := os.Stat(filepath.Join(config, name))
+		if err != nil || st.Mode().Perm() != 0600 {
+			t.Fatalf("%s did not receive private permissions: %v", name, err)
+		}
+	}
+	p := filepath.Join(config, "kubernetes-runner-token")
+	if err := os.WriteFile(p, []byte("operator value"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareSetupFiles(parent, os.Geteuid(), os.Getegid(), false, true); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(p)
+	if err != nil || string(data) != "operator value" {
+		t.Fatal("setup did not preserve existing credentials")
+	}
+}
