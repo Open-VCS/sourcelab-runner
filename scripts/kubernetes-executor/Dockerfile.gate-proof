@@ -1,0 +1,4 @@
+FROM docker.io/library/debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+COPY --chown=0:0 --chmod=0555 sourcelab-job-gate /usr/local/bin/sourcelab-job-gate
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/sourcelab-job-gate"]

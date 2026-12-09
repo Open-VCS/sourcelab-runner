@@ -86,8 +86,8 @@ spec:
         (object.metadata.name.matches("^sl-[a-f0-9]{32}$") && object.spec.parallelism == 1 &&
         object.spec.completions == 1 && object.spec.backoffLimit == 0 &&
         object.spec.podReplacementPolicy == "Failed" &&
-        object.spec.activeDeadlineSeconds == 90 &&
-        object.spec.ttlSecondsAfterFinished == 60 &&
+        object.spec.activeDeadlineSeconds == __TIMEOUT_SECONDS__ &&
+        object.spec.ttlSecondsAfterFinished == __TTL_SECONDS__ &&
         (!has(object.spec.suspend) || !object.spec.suspend) &&
         (!has(object.spec.manualSelector) || !object.spec.manualSelector)) :
         (has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) == 1 &&
@@ -150,8 +150,8 @@ spec:
         size(variables.p.volumes) == 3 &&
         variables.p.volumes.all(v, v.emptyDir.medium == "Memory" &&
         ((v.name == "work" && v.emptyDir.sizeLimit == "256Mi") ||
-        (v.name == "artifacts" && v.emptyDir.sizeLimit == "64Mi") ||
-        (v.name == "tmp" && v.emptyDir.sizeLimit == "16Mi"))) &&
+        (v.name == "artifacts" && v.emptyDir.sizeLimit == "__ARTIFACTS_SIZE__") ||
+        (v.name == "tmp" && v.emptyDir.sizeLimit == "__TEMP_SIZE__"))) &&
         size(variables.c.volumeMounts) == 3 &&
         variables.c.volumeMounts.all(m, m.mountPath == "/" + m.name &&
         m.name in ["work", "artifacts", "tmp"] && !has(m.subPath) &&
@@ -159,8 +159,8 @@ spec:
         variables.c.resources.requests == variables.c.resources.limits &&
         (!has(variables.c.resources.claims) || size(variables.c.resources.claims) == 0) &&
         size(variables.c.resources.limits) == 3 &&
-        quantity(variables.c.resources.limits.cpu).compareTo(quantity("500m")) == 0 &&
-        quantity(variables.c.resources.limits.memory).compareTo(quantity("1Gi")) == 0 &&
+        quantity(variables.c.resources.limits.cpu).compareTo(quantity("__CPU__")) == 0 &&
+        quantity(variables.c.resources.limits.memory).compareTo(quantity("__MEMORY__")) == 0 &&
         quantity(variables.c.resources.limits["ephemeral-storage"]).compareTo(quantity("128Mi")) == 0)
       message: disallowed runtime override, unbounded resources or unsupported volume
 ---

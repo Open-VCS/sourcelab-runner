@@ -132,3 +132,31 @@ configuration. A compromised Kubernetes control plane or namespace
 administration authority is outside the runner workload trust boundary. This
 test does not authorize accepting repository content, staging private Lore
 sources, or releasing a workload before lease validation.
+
+### Managed gate and external stock Lore integration callback
+
+Set `SOURCELAB_TEST_ACTUAL_KUBE_GATE=1` when running the provisioning script.
+The second phase builds the real fixed gate and pins its digest in a distinct
+managed resource policy (1 CPU, 768 MiB memory, 256 MiB work, 128 MiB ephemeral
+storage, 32 MiB temp, 1 MiB artifacts, 120s deadline, 300s finished TTL), then
+tests staged synthetic source and lease refusal on the disposable cluster.
+It uses a short-lived TokenRequest for the namespace-scoped controller; the
+token and CA are never passed to the workload.
+
+A trusted sibling CI job may call:
+
+```sh
+SOURCELAB_TEST_ACTUAL_KUBE_GATE=1 bash scripts/kubernetes-isolation-proof.sh /path/to/test [arg...]
+```
+
+The callback runs only after the real gate smoke passes. Its environment has
+`SOURCELAB_PROOF_MANIFEST` (mode 0600 JSON; contains names, digests, budgets and
+credential file paths, not credential values), and matching
+`SOURCELAB_PROOF_ORIGIN`, `SOURCELAB_PROOF_CA_FILE`,
+`SOURCELAB_PROOF_TOKEN_FILE`, `SOURCELAB_PROOF_NAMESPACE`,
+`SOURCELAB_PROOF_RUNTIMECLASS`, `SOURCELAB_PROOF_NODE_POOL`,
+`SOURCELAB_PROOF_IMAGE`, `SOURCELAB_PROOF_KUBECONFIG`, and
+`SOURCELAB_PROOF_CONTEXT` environment variables. Workload service account is
+`ci-workload`. The callback executes the given argv directly, not via eval.
+The trap removes the cluster and files when the callback exits. Never run
+this with production credentials or in a context derived from untrusted code.

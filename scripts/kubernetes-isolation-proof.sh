@@ -139,8 +139,21 @@ kubectl wait -n sourcelab-proof-control pod/control --for=condition=Ready --time
 # No sed interpolation is allowed unless the locally loaded image is exactly
 # the repository and SHA-256 reference constructed and validated above.
 [[ $image =~ ^registry\.invalid/proof/fixture@sha256:[0-9a-f]{64}$ ]]
-sed "s|__IMAGE_DIGEST__|$image|g" scripts/kubernetes-executor/policy.yaml.template |
-    kubectl apply --validate=strict -f -
+# Trusted, enumerated profiles only; no variable can supply arbitrary CEL.
+apply_proof_policy() {
+    local pin=$1 profile=$2 cpu mem artifacts tmp deadline ttl
+    [[ $pin =~ ^registry\.invalid/proof/(fixture|staged)@sha256:[0-9a-f]{64}$ ]]
+    case $profile in
+        fixture) cpu=500m; mem=1Gi; artifacts=64Mi; tmp=16Mi; deadline=90; ttl=60 ;;
+        managed) cpu=1000m; mem=768Mi; artifacts=1Mi; tmp=32Mi; deadline=120; ttl=300 ;;
+        *) echo "invalid proof policy profile" >&2; return 1 ;;
+    esac
+    sed -e "s|__IMAGE_DIGEST__|$pin|g" -e "s|__CPU__|$cpu|g" -e "s|__MEMORY__|$mem|g" \
+        -e "s|__ARTIFACTS_SIZE__|$artifacts|g" -e "s|__TEMP_SIZE__|$tmp|g" \
+        -e "s|__TIMEOUT_SECONDS__|$deadline|g" -e "s|__TTL_SECONDS__|$ttl|g" \
+        scripts/kubernetes-executor/policy.yaml.template | kubectl apply --validate=strict -f -
+}
+apply_proof_policy "$image" fixture
 controller=system:serviceaccount:sourcelab-proof-workload:ci-controller
 workload=system:serviceaccount:sourcelab-proof-workload:ci-workload
 unrelated=system:serviceaccount:sourcelab-proof-control:default
@@ -191,3 +204,9 @@ SOURCELAB_PROOF_API_TARGET="$api_target:443" \
 SOURCELAB_PROOF_NODE_TARGET="$node_ip:8080" \
 SOURCELAB_PROOF_EXTERNAL_TARGET="$external_ip:8080" \
 go test -count=1 -v -run '^TestDisposableCluster$' ./internal/kubernetesexecutor
+
+if [[ ${SOURCELAB_TEST_ACTUAL_KUBE_GATE:-0} == 1 ]]; then
+    # shellcheck source=scripts/kubernetes-executor/verify-staged-source.sh
+    source scripts/kubernetes-executor/verify-staged-source.sh
+    verify_staged_source "$@"
+fi

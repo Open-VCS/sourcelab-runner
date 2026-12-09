@@ -22,4 +22,6 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: Verify actual Kubernetes Job with gVisor network disabled
+        env:
+          SOURCELAB_TEST_ACTUAL_KUBE_GATE: "1"
         run: bash scripts/kubernetes-isolation-proof.sh
