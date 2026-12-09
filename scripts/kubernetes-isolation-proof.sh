@@ -82,8 +82,8 @@ image="registry.invalid/proof/fixture@$digest"
 docker exec "$cluster-worker" ctr -n k8s.io images tag "$fixture_tag" "$image"
 
 # Two local positive-control listeners, neither published nor on the internet.
-docker cp "$temp/fixture/sourcelab-job-gate" "$cluster-worker:/tmp/sourcelab-proof-listener"
-docker exec -d "$cluster-worker" /tmp/sourcelab-proof-listener listen
+docker cp "$temp/fixture/sourcelab-job-gate" "$cluster-worker:/usr/local/bin/sourcelab-proof-listener"
+docker exec -d "$cluster-worker" /usr/local/bin/sourcelab-proof-listener listen
 docker run --rm -d --name "$cluster-external" --network kind --read-only \
     --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory 64m \
     "$fixture_tag" listen
