@@ -46,7 +46,7 @@ func TestPoolWorkerConfigRequiresExplicitLeaseModeAndLocalOutputs(t *testing.T) 
 	c.RunnerToken, c.LoreToken = "/run/private/runner", "/run/private/lore"
 	c.LoreBinary, c.DockerBinary, c.DockerSocket = "/opt/lore/lore", "/usr/bin/docker", "/run/user/1000/docker.sock"
 	c.Image = "sha256:" + strings.Repeat("a", 64)
-	c.Command = []string{"make", "test"}
+	c.RepositoryPipeline = true
 	c.TimeoutSeconds, c.MemoryMiB, c.WorkMiB, c.CPUs = 120, 512, 128, 1
 	c.ArtifactMiB, c.RetainedMiB = 16, 128
 	if err := c.validate(); err != nil || !c.serverJobs() || !c.poolJobs() {
@@ -56,6 +56,9 @@ func TestPoolWorkerConfigRequiresExplicitLeaseModeAndLocalOutputs(t *testing.T) 
 		func(c *Config) { c.StatusToken = "/run/private/status" },
 		func(c *Config) { c.WebhookSecret = "/run/private/webhook" },
 		func(c *Config) { c.Branches = []string{strings.Repeat("b", 32)} },
+		func(c *Config) { c.RepositoryPipeline = false },
+		func(c *Config) { c.Command = []string{"make", "test"} },
+		func(c *Config) { c.RepositoryPipeline, c.Command = false, []string{"make", "test"} },
 		func(c *Config) { c.LoreURL = "lore://forge.example.test/team/project" },
 		func(c *Config) { c.Image = "latest" },
 		func(c *Config) { c.PublishLogs = true },
@@ -67,8 +70,9 @@ func TestPoolWorkerConfigRequiresExplicitLeaseModeAndLocalOutputs(t *testing.T) 
 			t.Fatal("invalid pooled configuration accepted")
 		}
 	}
-	c.Command, c.RepositoryPipeline = nil, true
-	if err := c.validate(); err != nil {
-		t.Fatalf("opt-in pinned repository pipeline rejected: %v", err)
+	legacy := c
+	legacy.Trigger, legacy.Command, legacy.RepositoryPipeline = "server_jobs", []string{"make", "test"}, false
+	if err := legacy.validate(); err != nil {
+		t.Fatalf("legacy fixed-command worker must remain supported: %v", err)
 	}
 }

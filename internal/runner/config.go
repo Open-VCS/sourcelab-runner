@@ -142,6 +142,9 @@ func (c Config) validate() error {
 		if c.StatusToken != "" || c.WebhookSecret != "" || len(c.Branches) != 0 {
 			return fmt.Errorf("%s uses only the runner credential and branches selected in SourceLab", c.Trigger)
 		}
+		if c.poolJobs() && (!c.RepositoryPipeline || len(c.Command) != 0) {
+			return errors.New("server_pool_jobs requires repository_pipeline = true and no operator command")
+		}
 	case "", "webhook":
 		host, port, err := net.SplitHostPort(c.Listen)
 		if err != nil || port == "" || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
