@@ -13,8 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -70,13 +68,9 @@ func openQueue(c Config) (*queue, error) {
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
 		return nil, errors.New("runner state directory must be private (mode 0700)")
 	}
-	f, err := os.OpenFile(filepath.Join(root, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := openQueueLock(filepath.Join(root, "lock"))
 	if err != nil {
 		return nil, err
-	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		f.Close()
-		return nil, errors.New("another runner owns this state directory")
 	}
 	q := &queue{dir: root, lock: f, rows: make(map[string]job)}
 	if err := q.load(c); err != nil {

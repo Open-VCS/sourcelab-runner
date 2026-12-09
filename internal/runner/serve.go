@@ -33,7 +33,7 @@ type service struct {
 	build func(context.Context, Config, job, string, io.Writer) error
 }
 
-func Serve(ctx context.Context, c Config, logger *log.Logger) error {
+func serve(ctx context.Context, c Config, logger *log.Logger) error {
 	if os.Geteuid() == 0 {
 		return errors.New("run SourceLab worker as a dedicated non-root account")
 	}
