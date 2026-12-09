@@ -1,0 +1,46 @@
+name: Windows runner foundation
+
+on:
+  pull_request:
+    paths:
+      - "internal/runner/queue*.go"
+      - "internal/runner/serve*.go"
+      - "cmd/sourcelab-runner/**"
+      - ".github/workflows/windows-foundation.yml"
+      - "go.mod"
+      - "go.sum"
+  push:
+    branches: [Dev]
+    paths:
+      - "internal/runner/queue*.go"
+      - "internal/runner/serve*.go"
+      - "cmd/sourcelab-runner/**"
+      - ".github/workflows/windows-foundation.yml"
+      - "go.mod"
+      - "go.sum"
+
+permissions:
+  contents: read
+
+jobs:
+  lock:
+    name: Verify Windows state lock (not an executor)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test native Windows state-lock semantics
+        run: go test -count=1 -v -run '^TestWindowsQueueLock' ./internal/runner
+      - name: Verify Windows does not ship a Linux worker executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          if output="$(go build ./cmd/sourcelab-runner 2>&1)"; then
+            echo 'Windows CLI must remain unavailable until a native executor ships'
+            exit 1
+          fi
+          printf '%s\n' "$output"
+          [[ "$output" == *'undefined: runner.Serve'* ]]
