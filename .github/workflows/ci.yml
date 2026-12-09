@@ -121,15 +121,24 @@ jobs:
           docker pull "$fedora"
           docker run --rm --network=none --volume "$testdir:/test:ro" "$fedora" /bin/bash -euc '
             rpm -Uvh /test/old.rpm
-            mkdir -p -m 0700 /root/sourcelab-runner
-            printf "existing operator config\n" > /root/sourcelab-runner/runner.toml
-            printf "test fixture private token\n" > /root/sourcelab-runner/runner-token
-            chmod 0600 /root/sourcelab-runner/runner-token
-            sha256sum /root/sourcelab-runner/{runner.toml,runner-token} > /tmp/state.sha256
+            SUDO_USER=nobody /usr/bin/sourcelab-runner setup
+            runner_uid=$(id -u nobody)
+            runner_gid=$(id -g nobody)
+            etc=/etc/sourcelab-runner
+            state=/var/lib/sourcelab-runner
+            test "$(stat -c "%u:%g:%a" "$etc")" = "0:$runner_gid:750"
+            test "$(stat -c "%u:%g:%a" "$etc/runner.toml")" = "0:$runner_gid:640"
+            test "$(stat -c "%u:%g:%a" "$etc/runner-token")" = "$runner_uid:$runner_gid:600"
+            test "$(stat -c "%u:%g:%a" "$etc/lore-token")" = "$runner_uid:$runner_gid:600"
+            test "$(stat -c "%u:%g:%a" "$state")" = "$runner_uid:$runner_gid:700"
+            printf "existing operator config\n" > "$etc/runner.toml"
+            printf "test fixture private token\n" > "$etc/runner-token"
+            sha256sum "$etc"/{runner.toml,runner-token} > /tmp/state.sha256
             rpm -Uvh /test/new.rpm
+            /usr/bin/sourcelab-runner setup -user nobody
             test "$(rpm -q --qf "%{VERSION}" sourcelab-runner)" = "$(rpm -qp --qf "%{VERSION}" /test/new.rpm)"
             sha256sum --check --strict /test/binaries.sha256 /tmp/state.sha256
-            test "$(stat -c "%a" /root/sourcelab-runner/runner-token)" = 600
+            test "$(stat -c "%u:%g:%a" "$etc/runner-token")" = "$runner_uid:$runner_gid:600"
             /usr/bin/sourcelab-runner -h
             /usr/lib/sourcelab-runner/lore --version
           '
