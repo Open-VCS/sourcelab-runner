@@ -24,7 +24,7 @@
     <circle cx="72" cy="325" r="14" fill="#86dcff"/>
     <text x="72" y="331" text-anchor="middle" fill="#11202c" font-size="16" font-weight="700">3</text>
     <text x="100" y="326" fill="#eff6ff" font-size="25" font-weight="700">Run the build</text>
-    <text x="100" y="355" fill="#c2d4e9" font-size="19">Send verified files to isolated Docker or Kubernetes.</text>
+    <text x="100" y="355" fill="#c2d4e9" font-size="19">Build in isolated Docker or Kubernetes.</text>
   </g>
   <path d="M320 377v14m-5-5 5 5 5-5" fill="none" stroke="#86dcff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
   <g font-family="system-ui, sans-serif">
@@ -32,6 +32,6 @@
     <circle cx="72" cy="427" r="14" fill="#86dcff"/>
     <text x="72" y="433" text-anchor="middle" fill="#11202c" font-size="16" font-weight="700">4</text>
     <text x="100" y="428" fill="#eff6ff" font-size="25" font-weight="700">Report the result</text>
-    <text x="100" y="457" fill="#c2d4e9" font-size="19">Update SourceLab against the same pinned revision.</text>
+    <text x="100" y="457" fill="#c2d4e9" font-size="19">Report against the same Lore revision.</text>
   </g>
 </svg>
