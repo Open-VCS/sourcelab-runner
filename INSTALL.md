@@ -3,7 +3,7 @@
 This guide runs the worker as a separate, non-root service on the same
 Ubuntu ARM64 or amd64 host as SourceLab. It uses **server jobs**, not webhooks.
 The worker opens no listener. It makes outbound connections to the forge's
-HTTPS API and the stock Lore TLS endpoint, even if those endpoints are on the
+HTTPS API and the stock Lore endpoint, even if those endpoints are on the
 same machine.
 
 For the first installation, use a trusted test repository or branch. Keep
@@ -16,13 +16,17 @@ Docker daemon, or sharing its volumes or Docker socket with jobs.
 
 - Update SourceLab to a build that shows **Repository settings → Revision status
   → SourceLab runners**. You'll need repository administrator access.
-- The worker needs the forge's advertised `https://` origin and a matching
-  `lores://` clone URL, with both hostnames covered by trusted certificates.
-  Use the actual clone path from SourceLab. Don't substitute `localhost` for
-  a hostname on the certificate. A plaintext `lore://` endpoint is not
-  supported by this worker. If you only have plaintext, finish the
-  [SourceLab TLS setup](https://github.com/Open-VCS/SourceLab/blob/Dev/Docs/DEPLOYMENT.md)
-  before registering the runner.
+- **Same-host plaintext Lore:** Keep the forge API on `https://`. If your
+  native endpoint uses `lore://`, set the worker's clone URL to that scheme
+  with a literal loopback IP, for example `lore://127.0.0.1:41337/team/project`.
+  Keep the actual repository path. Make sure the existing native port is
+  reachable from the host; a worker outside the forge container cannot use
+  the forge container's internal loopback. Do not open an Internet-facing
+  port just for the worker. No native TLS migration is required here.
+- **Native TLS:** Use the advertised `lores://` clone URL and trust its
+  certificate. Do not use a loopback hostname instead of the certificate's
+  real name. For a worker on a different machine, use the
+  [SourceLab TLS setup](https://github.com/Open-VCS/SourceLab/blob/Dev/Docs/DEPLOYMENT.md).
 - Check host resources with `dpkg --print-architecture`, `free -h` and
   `df -h /var/lib`. CPU and memory limits below apply to each build container,
   not the host-side Lore checkout or all Docker data. Keep enough disk headroom
@@ -177,17 +181,17 @@ fi
 sudoedit "$config"
 ```
 
-Replace
-the example URLs, IDs, image ID, and socket with your real values. For a
-private deployment CA, set `ca_file` to a PEM bundle readable by
-`slrunner` that trusts both the forge HTTPS and Lore TLS endpoints.
+Replace the example URLs, IDs, image ID, and socket with your real values.
+For a private deployment CA, set `ca_file` to a PEM bundle readable by
+`slrunner` that trusts the forge HTTPS endpoint and the native endpoint if it uses TLS.
 Keep certificate verification enabled.
 
 ```toml
 trigger = "server_jobs"
 state_directory = "/var/lib/sourcelab-runner/state"
 sourcelab_url = "https://forge.example.org"
-lore_url = "lores://forge.example.org:41337/team/project"
+lore_url = "lore://127.0.0.1:41337/team/project"
+# If native Lore uses TLS: lore_url = "lores://forge.example.org:41337/team/project"
 # lore_auth_url = "https://auth.example.org"
 lore_binary = "/Services/sourcelab-runner/bin/lore"
 docker_binary = "/usr/bin/docker"
@@ -274,9 +278,9 @@ contributor code. Don't turn off any existing CI as part of the first trial.
 | Symptom | Check |
 | --- | --- |
 | Runner never starts | Check the user service journal, binary paths, UID-specific socket, immutable image ID and cgroup preflight. |
-| Forge HTTPS or native TLS fails | Check the advertised origins, certificate names and CA bundle. Do not disable verification. |
+| Forge HTTPS or native connection fails | Check the advertised origin and trust bundle for HTTPS/TLS. For same-host plaintext Lore, check the literal loopback IP and published port. |
 | No job appears | Confirm the target branch has a revision, registration is enabled, the runner token hasn't expired, and the branch is the one selected on registration. |
-| Job fails before Docker | Check the separate read-only Lore credential, native repository ID and exact `lores://` clone URL. |
+| Job fails before Docker | Check the separate read-only Lore credential, native repository ID and exact Lore clone URL. |
 | Tool or dependency missing during the build | Rebuild the trusted image with the required tools/data; jobs intentionally run offline. |
 | Forge feels slow during builds | Stop the runner or reduce build resource limits; move it to a separate worker if the host still lacks headroom. |
 

@@ -117,6 +117,19 @@ func loopbackOrigin(raw string) bool {
 	return strings.EqualFold(u.Hostname(), "localhost") || net.ParseIP(u.Hostname()).IsLoopback()
 }
 
+// Native plaintext is for a worker sharing the forge's host. Require an
+// IP literal so resolution cannot silently turn it into a remote connection.
+func nativeRepositoryURL(raw string) bool {
+	if origin(raw, "lores", true) {
+		return true
+	}
+	if !origin(raw, "lore", true) {
+		return false
+	}
+	u, _ := url.Parse(raw)
+	return net.ParseIP(u.Hostname()).IsLoopback()
+}
+
 func (c Config) validate() error {
 	switch c.Trigger {
 	case "server_jobs":
@@ -135,8 +148,11 @@ func (c Config) validate() error {
 	default:
 		return errors.New("trigger must be server_jobs, webhook or lore_poll")
 	}
-	if !origin(c.SourceLabURL, "https", false) || !origin(c.LoreURL, "lores", true) {
-		return errors.New("set an HTTPS SourceLab origin and a TLS lores:// repository URL")
+	if !origin(c.SourceLabURL, "https", false) {
+		return errors.New("set an HTTPS SourceLab origin")
+	}
+	if !nativeRepositoryURL(c.LoreURL) {
+		return errors.New("set a lores:// repository URL, or lore:// with a literal loopback IP for a same-host worker")
 	}
 	if !origin(c.authURL(), "https", false) && !loopbackOrigin(c.authURL()) {
 		return errors.New("Lore auth must use an HTTPS origin (HTTP only on loopback)")
