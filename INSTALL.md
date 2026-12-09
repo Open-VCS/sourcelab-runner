@@ -30,21 +30,19 @@ Other compatible Linux setups can use the [tarball or source install](INSTALL_RE
 ## 2. Register and configure
 
 ```sh
-group=$(id -gn)
-config=/etc/sourcelab-runner/runner.toml
-sudo test -d /etc/sourcelab-runner ||
-  sudo install -d -m 0750 -o root -g "$group" /etc/sourcelab-runner
-sudo test -d /var/lib/sourcelab-runner ||
-  sudo install -d -m 0700 -o "$(id -un)" -g "$group" /var/lib/sourcelab-runner
-sudo test -e "$config" ||
-  sudo install -m 0640 -o root -g "$group" /usr/share/doc/sourcelab-runner/runner.example.toml "$config"
+sudo /usr/bin/sourcelab-runner setup
 ```
+
+Setup uses the account that invoked `sudo`, creates the default config,
+token files and private state directory, and preserves existing files.
+For a different existing service account, add `-user <account>`. Setup
+does not grant Docker access or start services.
 
 1. Open **Repository settings → Revision status → SourceLab runners**.
    Register a trusted branch with a check name like `ci/smoke`.
-2. Save the runner token and a separate **read-only Lore token** as
-   `/etc/sourcelab-runner/runner-token` and `/etc/sourcelab-runner/lore-token`,
-   owned by the runner account with mode `0600`.
+2. Put the runner token and a separate **read-only Lore token** in the
+   private files `/etc/sourcelab-runner/runner-token` and
+   `/etc/sourcelab-runner/lore-token`. Don't paste tokens into a shell command.
 3. Run `sudoedit /etc/sourcelab-runner/runner.toml` and enter both repo IDs and
    the forge's HTTPS URL. For same-host plaintext Lore use
    `lore://127.0.0.1:41337/<actual-repo-path>`. A remote worker uses

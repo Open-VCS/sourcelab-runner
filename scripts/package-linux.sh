@@ -59,7 +59,7 @@ mkdir -p "$work/lore" "$bundle/bin" "$bundle/licenses/lore"
 tar -xzf "$work/$asset" -C "$work/lore" ./lore ./LICENSE.txt ./THIRD-PARTY-NOTICES.txt
 install -m 0755 "$work/lore/lore" "$bundle/bin/lore"
 install -m 0644 "$work/lore/LICENSE.txt" "$work/lore/THIRD-PARTY-NOTICES.txt" "$bundle/licenses/lore/"
-install -m 0644 "$root/LICENSE" "$root/runner.example.toml" "$bundle/"
+install -m 0644 "$root/LICENSE" "$root/cmd/sourcelab-runner/runner.example.toml" "$bundle/"
 
 (
     cd "$root"

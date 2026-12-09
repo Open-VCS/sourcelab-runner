@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -16,6 +17,12 @@ import (
 const defaultConfigPath = "/etc/sourcelab-runner/runner.toml"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "setup" {
+		if err := runSetup(os.Args[2:]); err != nil && !errors.Is(err, flag.ErrHelp) {
+			log.Fatalf("setup: %v", err)
+		}
+		return
+	}
 	config := flag.String("config", defaultConfigPath, "path to the runner TOML file")
 	flag.Parse()
 	if *config == "" || flag.NArg() != 0 {
