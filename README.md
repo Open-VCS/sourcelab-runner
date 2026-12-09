@@ -2,13 +2,17 @@
 
 `sourcelab-runner` is an opt-in, standalone Linux worker. SourceLab does not
 start it, provision its host or run a build inside the forge. One runner
-instance serves one repository and reports one check context. It accepts
-signed branch tip webhooks or observes native branch tips itself, verifies the immutable checkout
-using stock Lore, and runs the operator's command in an isolated Docker
-container. The exact result appears in SourceLab's revision statuses and can
-be named as a [required web merge check](https://github.com/Open-VCS/SourceLab/blob/Dev/Docs/REQUIRED_REVISION_CHECKS.md).
+instance serves one repository and reports one check context. It normally requests exact-revision jobs from the SourceLab queue over
+outbound HTTPS, verifies each checkout using stock Lore, and runs the
+operator's command in an isolated Docker container. SourceLab owns job
+assignment and status; this mode opens no listener and does not scan Lore
+branches on the runner.
 
-The forge must support the optional `repository_id` assertion in its revision-status API. An older server rejects that field; upgrade the forge before starting the runner. No runner code, service or Docker socket is required on the SourceLab server.
+The forge must support the runner job API. In **Repository settings →
+Revision status → SourceLab runners**, select the branch and check context,
+register the runner, then save the token to a private file. Continue to use a
+separate read-only Lore token for checkout. Keep both out of the build image.
+Queued-job mode requires no status token or webhook secret.
 
 ## Before enabling it
 
@@ -35,8 +39,9 @@ The forge must support the optional `repository_id` assertion in its revision-st
   separate authentication origin, set `lore_auth_url` to that exact origin;
   it defaults to `sourcelab_url`. An HTTP auth origin is permitted only for
   loopback development.
-- In repository settings, create a **read-only repository Lore access token**
-  and a separate **Revision status** credential for e.g. `ci/linux`. Use that
+- Create a **read-only repository Lore access token** for every mode. For the
+  legacy triggers only, also create a **Revision status** credential for
+  e.g. `ci/linux`. Use that
   status credential only for this runner, since the last accepted report for a
   context and revision wins. SourceLab re-verifies the revision against the
   requested native branch before admitting a report. Use `lore --json status`
@@ -44,7 +49,7 @@ The forge must support the optional `repository_id` assertion in its revision-st
   `repository` and `branch` fields of the `repositoryStatusRevision` event);
   `lore --json branch list` lists other branches. The SourceLab repository UUID
   is visible in the authenticated repository API response. Copy IDs, not names.
-- For the default webhook trigger, set a distinct high-entropy webhook
+- For the legacy webhook trigger, set a distinct high-entropy webhook
   secret and save all three values in readable-by-runner-only files (mode
   0600). Do not share this webhook secret
   across endpoints. Use **Webhooks → Observed branch tip changed**. Use a
@@ -64,8 +69,7 @@ Set up a service supervisor on the worker host, then start it with
 Example `runner.toml` (replace IDs, paths, and the digest with your own):
 
 ```toml
-trigger = "webhook"
-listen = "127.0.0.1:9088"
+trigger = "server_jobs"
 state_directory = "/var/lib/sourcelab-runner/project"
 sourcelab_url = "https://forge.example.org"
 lore_url = "lores://forge.example.org:41337/team/project"
@@ -75,10 +79,8 @@ docker_binary = "/usr/bin/docker"
 docker_socket = "/run/user/1000/docker.sock"
 repository_id = "dfffa6d8-5cc3-4ff0-8bd1-3e7bd826328c"
 lore_repository_id = "9b1bb63bf15042d08d14824c9213e5fd"
-branches = ["dfffa6d85cc34ff08bd13e7bd826328c"]
-webhook_secret_file = "/etc/sourcelab-runner/project/webhook"
+runner_token_file = "/etc/sourcelab-runner/project/runner"
 lore_token_file = "/etc/sourcelab-runner/project/lore-token"
-status_token_file = "/etc/sourcelab-runner/project/status-token"
 # ca_file = "/etc/sourcelab-runner/trusted-ca.pem"
 image = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 command = ["make", "test"]
@@ -99,7 +101,16 @@ runs as a non-root UID without added capabilities, and is disconnected from
 external networks. It cannot receive host tokens, host config, or the daemon's
 socket from the runner. Do not bake production credentials into an image.
 
-## Local Lore trigger without an inbound listener
+## Optional legacy triggers
+
+Use a separate state directory when upgrading from either legacy trigger to
+`server_jobs`. Legacy mode still needs `status_token_file` and a non-empty
+`branches` list of native branch IDs. For signed webhook delivery set
+`trigger = "webhook"`, a loopback `listen` address, and
+`webhook_secret_file`. The legacy modes use the status API rather than the
+forge-owned queue.
+
+### Legacy local Lore trigger without an inbound listener
 
 If the runner can reach the forge over its private network, set
 `trigger = "lore_poll"` and **remove `webhook_secret_file`** from its
@@ -148,8 +159,9 @@ Use short relative UTF-8 names supported by POSIX USTAR. Empty output
 produces no archive. An otherwise passing job is reported as failed if
 configured output cannot be safely retained.
 
-After a completed successful **or failed** build, look for
-`<state_directory>/<branch-id>-<revision>.artifacts.tar`. Its byte length
+After a completed successful **or failed** build, look for the archive in
+`state_directory`. Its name is branch ID and revision, with a lease ID
+appended in server-job mode, followed by `.artifacts.tar`. Its byte length
 and SHA-256 are recorded in the adjacent JSON, alongside the exact branch,
 revision and delivery ID. No archive is attached to an interrupted build.
 At the retained archive limit, only finished artifacts at least 24 hours
@@ -167,13 +179,13 @@ operator workflow. Treat the contents as untrusted build output.
 
 - The status is attached to the **exact** Lore revision and does not move
   with the branch. See checkout and command output in
-  `<state_directory>/<branch-id>-<revision>.log`; the adjacent JSON shows
+  the `.log` beside the job receipt in `state_directory`; the adjacent JSON shows
   runner state, result, and report outcome. These private local files are not
   uploaded. Treat build output as untrusted text. Output is capped at 2 MiB
   per build. A rejected status can be diagnosed from the recorded HTTP status
   (for example, a revoked credential or a revision too far back in history).
-- The first observation of a branch establishes a baseline rather than
-  building history. Several pushes between scans can coalesce. This worker
+- In legacy observation modes the first observation establishes a baseline
+  rather than building history. Several pushes between scans can coalesce. This worker
   accepts 16 pending jobs, runs one at a time, and keeps up to 256 local
   records. At capacity it evicts finished records at least 24 hours old or
   rejects intake so SourceLab can retry. Within retained history, retries
@@ -189,4 +201,4 @@ operator workflow. Treat the contents as untrusted build output.
   SourceLab; a build that has already cloned may finish locally.
 - This is not a repository-controlled workflow engine, a runner fleet, or a hosted
   artifact store. It does not add web build logs, schedules, re-run buttons,
-  or enforcement for direct native pushes.
+  or enforcement for direct native pushes. No pipeline YAML or shared runner fleet is provided.

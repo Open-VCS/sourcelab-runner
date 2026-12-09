@@ -25,6 +25,7 @@ const (
 
 type job struct {
 	ID              string    `json:"delivery_id"`
+	Lease           string    `json:"job_lease,omitempty"`
 	Branch          string    `json:"branch_id"`
 	Revision        string    `json:"revision"`
 	Created         time.Time `json:"created_at"`
@@ -40,7 +41,13 @@ type job struct {
 }
 
 func (j job) terminal() bool { return j.State == "reported" || j.State == "report_failed" }
-func (j job) key() string    { return j.Branch + "-" + j.Revision }
+func (j job) key() string {
+	key := j.Branch + "-" + j.Revision
+	if j.Lease != "" {
+		key += "-" + j.Lease
+	}
+	return key
+}
 
 type queue struct {
 	mu   sync.Mutex
@@ -85,7 +92,7 @@ func openQueue(c Config) (*queue, error) {
 func (q *queue) load(c Config) error {
 	// Refuse to reinterpret accepted jobs for different repository identities
 	// or hosts after config edits. Branch changes are applied at dispatch.
-	want := hex.EncodeToString(stableID(c.SourceLabURL + "\x00" + c.LoreURL + "\x00" + c.authURL() + "\x00" + c.RepositoryID + "\x00" + c.LoreRepositoryID))
+	want := hex.EncodeToString(stableID(c.SourceLabURL + "\x00" + c.LoreURL + "\x00" + c.authURL() + "\x00" + c.RepositoryID + "\x00" + c.LoreRepositoryID + c.queueScopeSuffix()))
 	scope := filepath.Join(q.dir, "scope")
 	got, err := os.ReadFile(scope)
 	if errors.Is(err, os.ErrNotExist) {
@@ -124,7 +131,7 @@ func (q *queue) load(c Config) error {
 			b, err := io.ReadAll(io.LimitReader(f, 4097))
 			f.Close()
 			if err != nil || len(b) > 4096 || json.Unmarshal(b, &j) != nil ||
-				!uuidID(j.ID) || !hexID(j.Branch, 32) || !hexID(j.Revision, 64) || name != j.key()+".json" ||
+				!uuidID(j.ID) || (c.serverJobs() && !uuidID(j.Lease)) || (!c.serverJobs() && j.Lease != "") || !hexID(j.Branch, 32) || !hexID(j.Revision, 64) || name != j.key()+".json" ||
 				!validJobState(j.State) || j.Created.IsZero() || j.Updated.IsZero() || !validArtifactReceipt(j) {
 				return errors.New("invalid runner job record")
 			}
@@ -198,16 +205,19 @@ func (q *queue) store(j job) error {
 var errQueueFull = errors.New("runner queue full")
 
 func (q *queue) enqueue(e event, now time.Time) error {
+	return q.enqueueJob(job{ID: e.ID, Branch: e.Branch.ID, Revision: e.Branch.Revision, Created: now, Updated: now, State: "queued"}, now)
+}
+
+func (q *queue) enqueueJob(j job, now time.Time) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	j := job{ID: e.ID, Branch: e.Branch.ID, Revision: e.Branch.Revision, Created: now, Updated: now, State: "queued"}
 	if _, exists := q.rows[j.key()]; exists {
 		return nil
 	}
 	var pending int
 	var evict []job
 	for _, saved := range q.rows {
-		if saved.ID == e.ID {
+		if saved.ID == j.ID && saved.Lease == j.Lease {
 			if saved.key() != j.key() {
 				return errWebhookShape
 			}
@@ -257,4 +267,11 @@ func (q *queue) replace(j job) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return q.store(j)
+}
+
+func (c Config) queueScopeSuffix() string {
+	if c.serverJobs() {
+		return "\x00server_jobs"
+	}
+	return ""
 }
