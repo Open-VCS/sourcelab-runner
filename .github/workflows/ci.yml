@@ -36,14 +36,16 @@ jobs:
   bundle:
     name: Linux ${{ matrix.arch }} bundle
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: amd64
+            rpm_arch: x86_64
             os: ubuntu-24.04
           - arch: arm64
+            rpm_arch: aarch64
             os: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v5
@@ -51,6 +53,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Package Runner and pinned official Lore
+        id: package
         env:
           RUNNER_TARGET_ARCH: ${{ matrix.arch }}
         run: |
@@ -61,6 +64,7 @@ jobs:
             package_version="${GITHUB_REF_NAME#v}"
             package_version="${package_version/-/~}"
           fi
+          echo "version=$package_version" >> "$GITHUB_OUTPUT"
           export SOURCELAB_RUNNER_PACKAGE_VERSION="$package_version"
           scripts/package-linux.sh "$RUNNER_TARGET_ARCH" "$RUNNER_TEMP/bundle"
           name="sourcelab-runner-linux-$RUNNER_TARGET_ARCH.tar.gz"
@@ -85,12 +89,57 @@ jobs:
           ./usr/lib/sourcelab-runner/lore --version
           cmp ./usr/bin/sourcelab-runner "$RUNNER_TEMP/unpacked-bundle/bin/sourcelab-runner"
           cmp ./usr/lib/sourcelab-runner/lore "$RUNNER_TEMP/unpacked-bundle/bin/lore"
+      - name: Build and verify Fedora RPM
+        env:
+          RUNNER_TARGET_ARCH: ${{ matrix.arch }}
+          RPM_ARCH: ${{ matrix.rpm_arch }}
+          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+          bash -n scripts/package-rpm.sh
+          bundle="$RUNNER_TEMP/bundle"
+          testdir="$RUNNER_TEMP/rpm-test"
+          mkdir -p "$testdir"
+          SOURCELAB_RUNNER_PACKAGE_VERSION="$PACKAGE_VERSION" scripts/package-rpm.sh "$RUNNER_TARGET_ARCH" "$bundle"
+          rpmname="sourcelab-runner-${PACKAGE_VERSION//-/.}-1.$RPM_ARCH.rpm"
+          (cd "$bundle" && sha256sum --check --strict "$rpmname.sha256")
+          test "$(rpm -qp --queryformat '%{ARCH}' "$bundle/$rpmname")" = "$RPM_ARCH"
+          test -z "$(rpm -qp --scripts "$bundle/$rpmname")"
+          SOURCELAB_RUNNER_PACKAGE_VERSION="0~0" scripts/package-rpm.sh "$RUNNER_TARGET_ARCH" "$bundle"
+          mv "$bundle/sourcelab-runner-0~0-1.$RPM_ARCH.rpm" "$testdir/old.rpm"
+          rm "$bundle/sourcelab-runner-0~0-1.$RPM_ARCH.rpm.sha256"
+          cp "$bundle/$rpmname" "$testdir/new.rpm"
+          (
+            cd "$RUNNER_TEMP/unpacked-bundle"
+            sha256sum bin/sourcelab-runner bin/lore | sed \
+              -e 's@  bin/sourcelab-runner$@  /usr/bin/sourcelab-runner@' \
+              -e 's@  bin/lore$@  /usr/lib/sourcelab-runner/lore@' > "$testdir/binaries.sha256"
+          )
+          fedora=registry.fedoraproject.org/fedora@sha256:05aea981d0bf315c4dc8f8c9cfc6b7e382db6141d2b132c4e6269aabf2c1e299
+          docker pull "$fedora"
+          docker run --rm --network=none --volume "$testdir:/test:ro" "$fedora" /bin/bash -euc '
+            rpm -Uvh /test/old.rpm
+            mkdir -p -m 0700 /root/sourcelab-runner
+            printf "existing operator config\n" > /root/sourcelab-runner/runner.toml
+            printf "test fixture private token\n" > /root/sourcelab-runner/runner-token
+            chmod 0600 /root/sourcelab-runner/runner-token
+            sha256sum /root/sourcelab-runner/{runner.toml,runner-token} > /tmp/state.sha256
+            rpm -Uvh /test/new.rpm
+            test "$(rpm -q --qf "%{VERSION}" sourcelab-runner)" = "$(rpm -qp --qf "%{VERSION}" /test/new.rpm)"
+            sha256sum --check --strict /test/binaries.sha256 /tmp/state.sha256
+            test "$(stat -c "%a" /root/sourcelab-runner/runner-token)" = 600
+            /usr/bin/sourcelab-runner -h
+            /usr/lib/sourcelab-runner/lore --version
+          '
       - uses: actions/upload-artifact@v6
         with:
           name: sourcelab-runner-linux-${{ matrix.arch }}
           path: |
             ${{ runner.temp }}/bundle/sourcelab-runner-linux-${{ matrix.arch }}.tar.gz*
             ${{ runner.temp }}/bundle/sourcelab-runner_*_${{ matrix.arch }}.deb*
+            ${{ runner.temp }}/bundle/sourcelab-runner-*.${{ matrix.rpm_arch }}.rpm*
           compression-level: 0
           if-no-files-found: error
 
@@ -120,8 +169,13 @@ jobs:
             test "${#checksums[@]}" -eq 1
             sha256sum --check --strict "${checksums[0]}"
           done
+          for rpm_arch in x86_64 aarch64; do
+            checksums=(sourcelab-runner-*."$rpm_arch".rpm.sha256)
+            test "${#checksums[@]}" -eq 1
+            sha256sum --check --strict "${checksums[0]}"
+          done
           opts=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then opts+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${opts[@]}" \
-            sourcelab-runner-linux-{amd64,arm64}.tar.gz{,.sha256} sourcelab-runner_*.deb sourcelab-runner_*.deb.sha256
+            sourcelab-runner-linux-{amd64,arm64}.tar.gz{,.sha256} sourcelab-runner_*.deb sourcelab-runner_*.deb.sha256 sourcelab-runner-*.rpm sourcelab-runner-*.rpm.sha256
