@@ -60,6 +60,7 @@ func TestDisposableCluster(t *testing.T) {
 	if err != nil || u.Scheme != "https" || u.User != nil || net.ParseIP(u.Hostname()) == nil || !net.ParseIP(u.Hostname()).IsLoopback() {
 		t.Fatal("proof refuses non-loopback kube API")
 	}
+	nodeContainer := strings.TrimPrefix(contextName, "kind-") + "-worker"
 	c := validConfig()
 	c.Namespace = get("NAMESPACE")
 	if !strings.HasPrefix(c.Namespace, "sourcelab-proof-") {
@@ -145,6 +146,20 @@ func TestDisposableCluster(t *testing.T) {
 		len(s["containers"].([]any)) != 1 || s["initContainers"] != nil || s["ephemeralContainers"] != nil ||
 		len(s["volumes"].([]any)) != 3 {
 		t.Fatal("unexpected admitted Pod shape")
+	}
+	uid := objectAt(admitted, "metadata")["uid"].(string)
+	if !regexp.MustCompile(`^[a-f0-9-]{36}$`).MatchString(uid) || s["nodeName"] != nodeContainer {
+		t.Fatal("unexpected workload placement or Pod UID")
+	}
+	// A gVisor Gofer mount reports the proxy filesystem magic in the
+	// sandbox. Verify the kernel-backed volume from the trusted test node,
+	// independently of the in-workload exact effective capacity/write checks.
+	for file, capacity := range map[string]string{"work": "65536", "artifacts": "16384", "tmp": "4096"} {
+		mount := "/var/lib/kubelet/pods/" + uid + "/volumes/kubernetes.io~empty-dir/" + file
+		out, err := exec.CommandContext(ctx, "docker", "exec", nodeContainer, "stat", "-f", "-c", "%T %S %b", mount).CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != "tmpfs 4096 "+capacity {
+			t.Fatalf("expected bounded node tmpfs for %s: %v: %s", file, err, out)
+		}
 	}
 	args := []string{"exec", "-n", c.Namespace, pod, "--", "/usr/local/bin/sourcelab-job-gate", "probe", dnsTarget}
 	must(nil, append(args, targets...)...)

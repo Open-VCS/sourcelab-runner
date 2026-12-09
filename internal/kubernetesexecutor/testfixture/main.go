@@ -49,7 +49,7 @@ func probe(args []string) error {
 	if err := syscall.Statfs("/work", &fs); err != nil {
 		return err
 	}
-	if fs.Type != 0x01021994 || fs.Blocks*uint64(fs.Bsize) > 256*1024*1024 {
+	if fs.Blocks*uint64(fs.Bsize) != 256*1024*1024 {
 		return fmt.Errorf("work must be bounded by a 256 MiB tmpfs (reported type=%#x bytes=%d)", fs.Type, fs.Blocks*uint64(fs.Bsize))
 	}
 	if err := checkWorkLimit(); err != nil {
