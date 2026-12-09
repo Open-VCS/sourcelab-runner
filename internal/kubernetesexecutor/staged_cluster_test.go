@@ -1,6 +1,7 @@
 package kubernetesexecutor
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -63,6 +64,24 @@ func TestDisposableStagedCluster(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	// Admission policy informers are asynchronous even when kubectl apply and
+	// delete have returned. Prove positive and negative dry-runs before
+	// creating any test Job; retry only this non-mutating preflight.
+	ready, stop := context.WithTimeout(ctx, 20*time.Second)
+	defer stop()
+	for err := controller.CheckStartup(ready, "amd64"); err != nil; err = controller.CheckStartup(ready, "amd64") {
+		select {
+		case <-ready.Done():
+			body, _ := JobRequest(c, "59470e1f000000000000000000000000")
+			command := exec.CommandContext(ctx, "kubectl", "--kubeconfig", os.Getenv("SOURCELAB_PROOF_KUBECONFIG"),
+				"--context", os.Getenv("SOURCELAB_PROOF_CONTEXT"), "-n", c.Namespace,
+				"--as", "system:serviceaccount:"+c.Namespace+":ci-controller", "create", "--dry-run=server", "-f", "-")
+			command.Stdin = bytes.NewReader(body)
+			out, _ := command.CombinedOutput()
+			t.Fatalf("managed admission did not converge: %v (%s)", err, out)
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 	checkout := t.TempDir()
 	if err := os.WriteFile(filepath.Join(checkout, "fixture.txt"), []byte("synthetic pinned source\n"), 0600); err != nil {
 		t.Fatal(err)
