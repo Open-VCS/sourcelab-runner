@@ -16,19 +16,27 @@ import (
 //go:embed runner.example.toml
 var setupExample string
 
+//go:embed runner.shared.example.toml
+var sharedSetupExample string
+
 func runSetup(args []string) error {
 	fs := flag.NewFlagSet("sourcelab-runner setup", flag.ContinueOnError)
+	shared := fs.Bool("shared", false, "prepare separate instance/team Runner files")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("usage: sudo sourcelab-runner setup")
+		return errors.New("usage: sudo sourcelab-runner setup [--shared]")
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("setup needs root to prepare /etc; run it with sudo")
 	}
-	if err := prepareSetup("/etc", 0, 0); err != nil {
+	if err := prepareSetupMode("/etc", 0, 0, *shared); err != nil {
 		return err
+	}
+	if *shared {
+		fmt.Println("Root-only shared Runner files are ready in /etc/sourcelab-runner. Configure shared.toml and shared-runner-token before enabling sourcelab-runner-shared.service.")
+		return nil
 	}
 	fmt.Println("Root-only Runner files are ready in /etc/sourcelab-runner. Fill in the config and tokens before enabling the service.")
 	return nil
@@ -37,6 +45,10 @@ func runSetup(args []string) error {
 const setupDir = "sourcelab-runner"
 
 func prepareSetup(configParent string, administrator, adminGroup int) error {
+	return prepareSetupMode(configParent, administrator, adminGroup, false)
+}
+
+func prepareSetupMode(configParent string, administrator, adminGroup int, shared bool) error {
 	configRoot, err := openSetupParent(configParent, administrator)
 	if err != nil {
 		return err
@@ -48,11 +60,16 @@ func prepareSetup(configParent string, administrator, adminGroup int) error {
 	}
 	defer unix.Close(config)
 
-	for _, f := range []struct{ name, contents string }{
+	type setupFile struct{ name, contents string }
+	files := []setupFile{
 		{"runner.toml", setupExample},
 		{"runner-token", ""},
 		{"lore-token", ""},
-	} {
+	}
+	if shared {
+		files = []setupFile{{"shared.toml", sharedSetupExample}, {"shared-runner-token", ""}}
+	}
+	for _, f := range files {
 		if err := publishSetupFile(config, f.name, f.contents, administrator, adminGroup, 0o600); err != nil {
 			return fmt.Errorf("prepare /etc/sourcelab-runner/%s: %w", f.name, err)
 		}

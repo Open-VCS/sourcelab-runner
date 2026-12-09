@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -31,12 +32,28 @@ type serverAssignment struct {
 	OutputCapability string `json:"output_capability"`
 }
 
-func (s *service) callJobAPI(ctx context.Context, action, id, lease, result string, out *serverAssignment) error {
+func (s *service) callJobAPI(ctx context.Context, action, id, lease, result string, out any) error {
 	token, err := s.c.readRunnerToken()
 	if err != nil {
 		return errWorkerRevoked
 	}
-	payload, _ := json.Marshal(map[string]string{"action": action, "id": id, "lease": lease, "result": result})
+	fields := map[string]string{"action": action, "id": id, "lease": lease, "result": result}
+	if s.c.sharedJobs() && action == "claim" {
+		// The configured shared worker describes its actual compiled runtime
+		// and the only executor this worker runs. No job or operator TOML
+		// setting can advertise an executor this process does not provide.
+		if runtime.GOOS != "linux" {
+			return errors.New("shared runner claim requires the Linux Docker executor")
+		}
+		fields = map[string]string{"action": action, "executor": "docker", "os": runtime.GOOS, "arch": runtime.GOARCH}
+	}
+	if action == "checkout" {
+		if !s.c.sharedJobs() || !uuidID(id) || !uuidID(lease) {
+			return errJobLeaseLost
+		}
+		delete(fields, "result")
+	}
+	payload, _ := json.Marshal(fields)
 	path := legacyWorkerPath
 	if s.c.poolJobs() {
 		path = poolWorkerPath
@@ -50,7 +67,7 @@ func (s *service) callJobAPI(ctx context.Context, action, id, lease, result stri
 	req.Header.Set("Authorization", "Bearer "+token)
 	res, err := s.client.Do(req)
 	if err != nil {
-		return err
+		return errors.New("SourceLab job request failed")
 	}
 	defer res.Body.Close()
 	switch {
@@ -78,7 +95,7 @@ func (s *service) claim(ctx context.Context) error {
 	if err := s.callJobAPI(ctx, "claim", "", "", "", &a); err != nil {
 		return err
 	}
-	if !uuidID(a.ID) || !uuidID(a.Lease) || a.RepositoryID != s.c.RepositoryID || a.NativeID != s.c.LoreRepositoryID ||
+	if !uuidID(a.ID) || !uuidID(a.Lease) || !s.validAssignmentRepository(a) ||
 		!hexID(a.Branch, 32) || !hexID(a.Revision, 64) {
 		return errors.New("job assignment does not match this runner's verified repository")
 	}
@@ -86,7 +103,18 @@ func (s *service) claim(ctx context.Context) error {
 		return errors.New("pooled job assignment advertises unsupported managed output")
 	}
 	now := s.now().UTC()
-	return s.q.enqueueJob(job{ID: a.ID, Lease: a.Lease, OutputCapability: a.OutputCapability, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}, now)
+	j := job{ID: a.ID, Lease: a.Lease, OutputCapability: a.OutputCapability, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}
+	if s.c.sharedJobs() {
+		j.RepositoryID, j.NativeID = a.RepositoryID, a.NativeID
+	}
+	return s.q.enqueueJob(j, now)
+}
+
+func (s *service) validAssignmentRepository(a serverAssignment) bool {
+	if s.c.sharedJobs() {
+		return uuidID(a.RepositoryID) && hexID(a.NativeID, 32)
+	}
+	return a.RepositoryID == s.c.RepositoryID && a.NativeID == s.c.LoreRepositoryID
 }
 
 func (s *service) executeLeased(parent context.Context, j *job) (string, string, error) {

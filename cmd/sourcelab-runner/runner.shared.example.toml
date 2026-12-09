@@ -1,0 +1,20 @@
+# Packaged shared runner. Replace example URLs, image and socket as needed.
+trigger = "server_shared_jobs"
+sourcelab_url = "https://forge.example.org"
+# Set the native authority only, without a repository path.
+lore_url = "lore://127.0.0.1:41337"
+# Remote worker: lore_url = "lores://forge.example.org:41337"
+# lore_auth_url = "https://forge.example.org"
+# The packaged service supplies a private noswap tmpfs and a worker token.
+checkout_credential_directory = "/run/sourcelab-runner-checkout/private"
+state_directory = "/var/lib/sourcelab-runner-shared/state"
+lore_binary = "/usr/lib/sourcelab-runner/lore"
+runner_token_file = "/etc/sourcelab-runner/shared-runner-token"
+docker_binary = "/usr/bin/docker"
+docker_socket = "/var/run/docker.sock"
+image = "docker.io/library/debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e"
+repository_pipeline = true
+cpus = 1
+memory_mib = 512
+work_mib = 128
+timeout_seconds = 120

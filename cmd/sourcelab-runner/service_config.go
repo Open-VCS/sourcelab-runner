@@ -19,12 +19,18 @@ func loadServiceConfig(credentials string) (runner.Config, error) {
 		return cfg, fmt.Errorf("load service credential %q: %w", path, err)
 	}
 	switch cfg.Trigger {
+	case "server_shared_jobs":
+		// A shared service has no reusable static Lore token. Keep its
+		// credential workspace pinned to the private mount in the unit.
+		if cfg.CheckoutCredentialDirectory != "/run/sourcelab-runner-checkout/private" {
+			return cfg, errors.New("the shared service requires its packaged private checkout credential directory")
+		}
 	case "server_jobs", "server_pool_jobs":
+		cfg.LoreToken = filepath.Join(credentials, "lore-token")
 	default:
 		return cfg, errors.New("the packaged systemd service supports only SourceLab-managed job queues")
 	}
 	cfg.RunnerToken = filepath.Join(credentials, "runner-token")
-	cfg.LoreToken = filepath.Join(credentials, "lore-token")
 	if cfg.CAFile == "/etc/sourcelab-runner/forge-ca.pem" {
 		cfg.CAFile = filepath.Join(credentials, "forge-ca.pem")
 	}

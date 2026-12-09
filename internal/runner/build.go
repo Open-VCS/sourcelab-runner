@@ -91,8 +91,13 @@ func checkOut(ctx context.Context, c Config, j job, scratch string) (string, err
 	if err := os.Mkdir(home, 0o700); err != nil {
 		return "", errors.New("could not create native credential workspace")
 	}
+	return checkOutWithHome(ctx, c, j, scratch, home, scratch, token)
+}
+
+func checkOutWithHome(ctx context.Context, c Config, j job, scratch, home, loginDir, token string) (string, error) {
+	defer os.RemoveAll(home)
 	env := loreEnvironment(home, c.CAFile)
-	login := loreCmd(ctx, c, scratch, append(env, "LORE_TOKEN="+token),
+	login := loreCmd(ctx, c, loginDir, append(env, "LORE_TOKEN="+token),
 		"auth", "login", c.LoreURL, "--token-type", "api-key", "--auth-url", c.authURL(), "--no-browser")
 	if err := login.Run(); err != nil {
 		return "", errors.New("stock Lore login failed")

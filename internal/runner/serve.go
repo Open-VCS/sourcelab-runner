@@ -40,7 +40,11 @@ func serve(ctx context.Context, c Config, logger *log.Logger) error {
 	if err := c.validate(); err != nil {
 		return err
 	}
-	if _, err := readSecret(c.LoreToken, 4096); err != nil {
+	if c.sharedJobs() {
+		if err := validateCredentialRoot(c.CheckoutCredentialDirectory); err != nil {
+			return err
+		}
+	} else if _, err := readSecret(c.LoreToken, 4096); err != nil {
 		return fmt.Errorf("native read credential: %w", err)
 	}
 	var jobTokenErr error
@@ -269,7 +273,7 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 	defer logfile.Close()
 	_, _ = fmt.Fprintf(logfile, "Delivery: %s\nBranch: %s\nRevision: %s\n", j.ID, j.Branch, j.Revision)
 	out := &boundedLog{w: logfile, n: maxLogSize}
-	checkout, err := checkOut(ctx, s.c, *j, scratch)
+	checkout, err := s.checkOutJob(ctx, *j, scratch)
 	if err != nil {
 		_, _ = fmt.Fprintln(out, err)
 		if ctx.Err() != nil {
