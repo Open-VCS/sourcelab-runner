@@ -268,3 +268,19 @@ appear in the normal build log. There are no separate job leases, parallel
 execution, cross-runner scheduling or per-job permissions in this version.
 Keep version 1 YAML for revisions still assigned to older runner binaries;
 they reject version 2 rather than silently running a different command.
+
+## Test the real Docker execution path
+
+Runner CI also tests the actual Docker executor with disposable source and
+artifacts. The test needs a local Docker daemon satisfying the same cgroup v2
+requirements as real builds and a preloaded Linux image with `/bin/sh`, `cp`,
+`tar` and standard core utilities. Point it at the image's immutable local
+`sha256:…` ID:
+
+```sh
+SOURCELAB_TEST_DOCKER_IMAGE_ID=sha256:<image-id> \
+  go test -count=1 -v -run '^TestDockerIntegrationBuild$' ./internal/runner
+```
+
+Set `SOURCELAB_TEST_DOCKER_SOCKET` to use a different local Unix socket. This
+checks the execution path only, not Lore checkout or forge queue integration.
