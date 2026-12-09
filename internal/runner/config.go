@@ -1,0 +1,198 @@
+package runner
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/pelletier/go-toml/v2"
+)
+
+// Configuration is trusted operator input, separate from the build checkout.
+type Config struct {
+	Listen           string   `toml:"listen"`
+	Trigger          string   `toml:"trigger"`
+	PollSeconds      int      `toml:"poll_interval_seconds"`
+	StateDirectory   string   `toml:"state_directory"`
+	SourceLabURL     string   `toml:"sourcelab_url"`
+	LoreURL          string   `toml:"lore_url"`
+	LoreAuthURL      string   `toml:"lore_auth_url"`
+	LoreBinary       string   `toml:"lore_binary"`
+	DockerBinary     string   `toml:"docker_binary"`
+	DockerSocket     string   `toml:"docker_socket"`
+	CAFile           string   `toml:"ca_file"`
+	RepositoryID     string   `toml:"repository_id"`
+	LoreRepositoryID string   `toml:"lore_repository_id"`
+	Branches         []string `toml:"branches"`
+	WebhookSecret    string   `toml:"webhook_secret_file"`
+	LoreToken        string   `toml:"lore_token_file"`
+	StatusToken      string   `toml:"status_token_file"`
+	Image            string   `toml:"image"`
+	Command          []string `toml:"command"`
+	TimeoutSeconds   int      `toml:"timeout_seconds"`
+	MemoryMiB        int      `toml:"memory_mib"`
+	WorkMiB          int      `toml:"work_mib"`
+	CPUs             int      `toml:"cpus"`
+	ArtifactMiB      int      `toml:"artifact_mib"`
+	RetainedMiB      int      `toml:"artifact_retained_mib"`
+}
+
+const maxConfig = 32 << 10
+
+var pinnedImage = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)?@sha256:[0-9a-f]{64}$|^sha256:[0-9a-f]{64}$`)
+
+func LoadConfig(path string) (Config, error) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxConfig {
+		return Config{}, errors.New("runner config must be a regular TOML file no larger than 32 KiB")
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, errors.New("cannot read runner config")
+	}
+	c := Config{Listen: "127.0.0.1:9088", Trigger: "webhook", PollSeconds: 60, TimeoutSeconds: 900, MemoryMiB: 2048, WorkMiB: 1024, CPUs: 2, RetainedMiB: 512, DockerSocket: "/var/run/docker.sock"}
+	if err := toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c); err != nil {
+		return Config{}, errors.New("invalid runner TOML or unknown setting")
+	}
+	return c, c.validate()
+}
+
+func hexID(s string, n int) bool {
+	if len(s) != n || s == strings.Repeat("0", n) {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' && c < 'a' || c > 'f' {
+			return false
+		}
+	}
+	return true
+}
+
+func uuidID(s string) bool {
+	u, err := uuid.Parse(s)
+	return err == nil && u != uuid.Nil && u.String() == s
+}
+
+func origin(raw, scheme string, requirePath bool) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.IsAbs() && u.Scheme == scheme && u.Hostname() != "" && u.User == nil &&
+		u.RawQuery == "" && !u.ForceQuery && u.Fragment == "" && u.Opaque == "" && !strings.ContainsAny(raw, "#\r\n") &&
+		((!requirePath && (u.Path == "" || u.Path == "/")) || (requirePath && len(u.Path) > 1))
+}
+
+func (c Config) authURL() string {
+	if c.LoreAuthURL != "" {
+		return strings.TrimRight(c.LoreAuthURL, "/")
+	}
+	return strings.TrimRight(c.SourceLabURL, "/")
+}
+
+func loopbackOrigin(raw string) bool {
+	if !origin(raw, "http", false) {
+		return false
+	}
+	u, _ := url.Parse(raw)
+	return strings.EqualFold(u.Hostname(), "localhost") || net.ParseIP(u.Hostname()).IsLoopback()
+}
+
+func (c Config) validate() error {
+	switch c.Trigger {
+	case "", "webhook":
+		host, port, err := net.SplitHostPort(c.Listen)
+		if err != nil || port == "" || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+			return errors.New("listen must be a loopback IP and port")
+		}
+	case "lore_poll":
+		if c.PollSeconds < 15 || c.PollSeconds > 1800 || c.WebhookSecret != "" {
+			return errors.New("lore_poll requires a 15–1800 second interval and no webhook secret")
+		}
+	default:
+		return errors.New("trigger must be webhook or lore_poll")
+	}
+	if !origin(c.SourceLabURL, "https", false) || !origin(c.LoreURL, "lores", true) {
+		return errors.New("set an HTTPS SourceLab origin and a TLS lores:// repository URL")
+	}
+	if !origin(c.authURL(), "https", false) && !loopbackOrigin(c.authURL()) {
+		return errors.New("Lore auth must use an HTTPS origin (HTTP only on loopback)")
+	}
+	paths := []string{c.StateDirectory, c.LoreBinary, c.DockerBinary, c.DockerSocket, c.LoreToken, c.StatusToken}
+	if !c.pollsLore() {
+		paths = append(paths, c.WebhookSecret)
+	}
+	for _, p := range paths {
+		if !filepath.IsAbs(p) || filepath.Clean(p) != p || strings.ContainsAny(p, ",\r\n\x00") {
+			return errors.New("state, executable and secret paths must be clean absolute paths without commas")
+		}
+	}
+	if c.CAFile != "" && (!filepath.IsAbs(c.CAFile) || filepath.Clean(c.CAFile) != c.CAFile || strings.ContainsAny(c.CAFile, "\r\n\x00")) {
+		return errors.New("ca_file must be a clean absolute path")
+	}
+	if !uuidID(c.RepositoryID) || !hexID(c.LoreRepositoryID, 32) || len(c.Branches) == 0 || len(c.Branches) > 32 {
+		return errors.New("configure one exact SourceLab repository, its native ID and 1–32 native branch IDs")
+	}
+	seen := map[string]bool{}
+	for _, id := range c.Branches {
+		if !hexID(id, 32) || seen[id] {
+			return errors.New("branch IDs must be unique 32-character lowercase native IDs")
+		}
+		seen[id] = true
+	}
+	if !pinnedImage.MatchString(c.Image) || len(c.Command) == 0 || len(c.Command) > 32 || c.Command[0] == "" {
+		return errors.New("set a digest-pinned build image and operator command")
+	}
+	for _, a := range c.Command {
+		if strings.ContainsRune(a, 0) || len(a) > 4096 {
+			return errors.New("invalid build command argument")
+		}
+	}
+	if c.TimeoutSeconds < 15 || c.TimeoutSeconds > 7200 || c.MemoryMiB < 128 || c.MemoryMiB > 32768 ||
+		c.WorkMiB < 64 || c.WorkMiB > c.MemoryMiB || c.CPUs < 1 || c.CPUs > 32 {
+		return errors.New("invalid runner timeout, CPU, memory, or workdir limit")
+	}
+	if c.ArtifactMiB < 0 || c.ArtifactMiB > maxArtifactMiB || c.ArtifactMiB > c.MemoryMiB ||
+		c.RetainedMiB < 0 || c.RetainedMiB > 16384 ||
+		c.ArtifactMiB > 0 && c.RetainedMiB < c.ArtifactMiB+artifactOverheadMiB {
+		return errors.New("invalid per-build or retained artifact limit")
+	}
+	return nil
+}
+
+func readSecret(path string, maximum int) (string, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", errors.New("cannot read runner secret")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > int64(maximum+2) {
+		return "", errors.New("secret must be a private regular file")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, int64(maximum+3)))
+	if err != nil || len(b) > maximum+2 {
+		return "", errors.New("cannot read bounded runner secret")
+	}
+	value := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
+	if len(value) < 32 || len(value) > maximum || strings.ContainsAny(value, "\x00\r\n") {
+		return "", errors.New("invalid runner secret format")
+	}
+	return value, nil
+}
+
+func (c Config) pollsLore() bool { return c.Trigger == "lore_poll" }
+
+func (c Config) timeout() time.Duration { return time.Duration(c.TimeoutSeconds) * time.Second }
+
+func containerName(dir, id string) string {
+	return fmt.Sprintf("sourcelab-runner-%x", stableID(dir+"\x00"+id))
+}

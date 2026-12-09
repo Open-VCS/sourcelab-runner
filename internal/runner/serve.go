@@ -1,0 +1,330 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type service struct {
+	c      Config
+	q      *queue
+	client *http.Client
+	wake   chan struct{}
+	logger *log.Logger
+	now    func() time.Time
+
+	// Tests may substitute a disposable build executor; the production
+	// listener always uses the fixed Docker policy.
+	build func(context.Context, Config, job, string, io.Writer) error
+}
+
+func Serve(ctx context.Context, c Config, logger *log.Logger) error {
+	if os.Geteuid() == 0 {
+		return errors.New("run SourceLab worker as a dedicated non-root account")
+	}
+	if err := c.validate(); err != nil {
+		return err
+	}
+	for _, f := range []struct {
+		name, path string
+		limit      int
+	}{{"native read", c.LoreToken, 4096}, {"status", c.StatusToken, 4096}} {
+		if _, err := readSecret(f.path, f.limit); err != nil {
+			return fmt.Errorf("%s credential: %w", f.name, err)
+		}
+	}
+	if !c.pollsLore() {
+		if _, err := readSecret(c.WebhookSecret, 256); err != nil {
+			return fmt.Errorf("webhook credential: %w", err)
+		}
+	}
+	client, err := statusClient(c.CAFile)
+	if err != nil {
+		return err
+	}
+	q, err := openQueue(c)
+	if err != nil {
+		return err
+	}
+	defer q.lock.Close()
+	if err := checkLoreVersion(ctx, c); err != nil {
+		return err
+	}
+	if err := checkDocker(ctx, c); err != nil {
+		return err
+	}
+	s := &service{c: c, q: q, client: client, wake: make(chan struct{}, 1), logger: logger, now: time.Now, build: dockerBuild}
+	if c.pollsLore() {
+		return s.servePoll(ctx)
+	}
+	ln, err := net.Listen("tcp", c.Listen)
+	if err != nil {
+		return err
+	}
+	return s.serve(ctx, ln)
+}
+
+func (s *service) serve(ctx context.Context, ln net.Listener) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /webhook", s.receive)
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second,
+		WriteTimeout: 10 * time.Second, IdleTimeout: 20 * time.Second, MaxHeaderBytes: 8 << 10}
+	api, worker := make(chan error, 1), make(chan error, 1)
+	go func() { api <- server.Serve(ln) }()
+	go func() { worker <- s.work(ctx) }()
+	s.logger.Printf("runner listening on %s", ln.Addr())
+	var err error
+	waitWorker := true
+	select {
+	case <-ctx.Done():
+	case err = <-api:
+	case err = <-worker:
+		waitWorker = false
+	}
+	cancel()
+	shutdown, done := context.WithTimeout(context.Background(), 12*time.Second)
+	defer done()
+	err = errors.Join(err, server.Shutdown(shutdown))
+	if waitWorker {
+		err = errors.Join(err, <-worker)
+	}
+	return err
+}
+
+func (s *service) receive(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	secret, err := readSecret(s.c.WebhookSecret, 256)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	now := s.now().UTC()
+	e, err := authenticate(r, now, s.c, secret)
+	switch {
+	case errors.Is(err, errWebhookAuth):
+		w.WriteHeader(http.StatusUnauthorized)
+	case errors.Is(err, errWebhookScope):
+		w.WriteHeader(http.StatusForbidden)
+	case err != nil:
+		w.WriteHeader(http.StatusBadRequest)
+	case e.Event == "ping" || !slices.Contains(s.c.Branches, e.Branch.ID):
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		err := s.q.enqueue(e, now)
+		switch {
+		case errors.Is(err, errWebhookShape):
+			w.WriteHeader(http.StatusBadRequest)
+		case err != nil:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			select {
+			case s.wake <- struct{}{}:
+			default:
+			}
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}
+}
+
+func statusClient(ca string) (*http.Client, error) {
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
+	if ca != "" {
+		cert, err := os.ReadFile(ca)
+		if err != nil || len(cert) > 4<<20 {
+			return nil, errors.New("cannot read bounded TLS trust bundle")
+		}
+		roots, err := x509.SystemCertPool()
+		if err != nil {
+			roots = x509.NewCertPool()
+		}
+		if !roots.AppendCertsFromPEM(cert) {
+			return nil, errors.New("invalid TLS trust bundle")
+		}
+		config.RootCAs = roots
+	}
+	transport := &http.Transport{TLSClientConfig: config, TLSHandshakeTimeout: 5 * time.Second, MaxResponseHeaderBytes: 16 << 10}
+	return &http.Client{Transport: transport, Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
+}
+
+func (s *service) work(ctx context.Context) error {
+	for ctx.Err() == nil {
+		j, ok := s.q.next(s.now())
+		if !ok {
+			select {
+			case <-ctx.Done():
+			case <-s.wake:
+			case <-time.After(time.Second):
+			}
+			continue
+		}
+		now := s.now().UTC()
+		switch j.State {
+		case "queued":
+			j.State, j.Updated = "building", now
+			if err := s.q.replace(j); err != nil {
+				return err
+			}
+			var fatalErr error
+			j.Result, j.Message, fatalErr = s.execute(ctx, &j)
+			if fatalErr != nil {
+				return fatalErr
+			}
+			j.State, j.Updated = "reporting", s.now().UTC()
+		case "building":
+			// A former process may have launched a container but cannot
+			// prove the exit result. Do not claim success or re-run it.
+			if err := dockerCleanup(s.c, containerName(s.c.StateDirectory, j.ID)); err != nil {
+				return err
+			}
+			if err := os.Remove(filepath.Join(s.q.dir, j.key()+artifactSuffix)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			if err := os.RemoveAll(filepath.Join(s.q.dir, j.key()+".work")); err != nil {
+				return err
+			}
+			j.Result, j.Message, j.State, j.Updated = "cancelled", "Runner interrupted before recording a build result", "reporting", now
+		case "reporting":
+			s.report(ctx, &j, now)
+		}
+		if err := s.q.replace(j); err != nil {
+			return err
+		}
+		if j.terminal() {
+			s.logger.Printf("runner delivery %s revision %s: %s (%s)", j.ID, j.Revision, j.State, j.Result)
+		}
+	}
+	return nil
+}
+
+func (s *service) execute(parent context.Context, j *job) (string, string, error) {
+	if !slices.Contains(s.c.Branches, j.Branch) {
+		return "cancelled", "Branch is no longer enabled in the runner", nil
+	}
+	ctx, cancel := context.WithTimeout(parent, s.c.timeout())
+	defer cancel()
+	scratch := filepath.Join(s.q.dir, j.key()+".work")
+	if err := os.Mkdir(scratch, 0o700); err != nil {
+		return "failure", "SourceLab runner could not create a build workspace", nil
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(scratch)
+		}
+	}()
+	logfile, err := os.OpenFile(filepath.Join(s.q.dir, j.key()+".log"), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+	if err != nil {
+		return "failure", "SourceLab runner could not open the local build log", nil
+	}
+	defer logfile.Close()
+	_, _ = fmt.Fprintf(logfile, "Delivery: %s\nBranch: %s\nRevision: %s\n", j.ID, j.Branch, j.Revision)
+	out := &boundedLog{w: logfile, n: maxLogSize}
+	checkout, err := checkOut(ctx, s.c, *j, scratch)
+	if err != nil {
+		_, _ = fmt.Fprintln(out, err)
+		if ctx.Err() != nil {
+			return "cancelled", "SourceLab runner timed out or stopped before completing the checkout", nil
+		}
+		return "failure", "SourceLab runner could not verify the exact Lore checkout", nil
+	}
+	err = s.build(ctx, s.c, *j, checkout, out)
+	if errors.Is(err, errDockerCleanup) {
+		cleanup = false
+		return "", "", err
+	}
+	if ctx.Err() != nil {
+		return "cancelled", "SourceLab runner timed out or stopped before completing the build", nil
+	}
+	if s.c.ArtifactMiB > 0 {
+		var exportErr error
+		if errors.Is(err, errArtifactExport) {
+			exportErr = errArtifactExport
+		} else {
+			exportErr = s.q.retainArtifacts(ctx, s.c, j, scratch, s.now().UTC())
+		}
+		if exportErr != nil && ctx.Err() != nil {
+			return "cancelled", "SourceLab runner timed out or stopped before retaining artifacts", nil
+		}
+		if exportErr != nil {
+			_, _ = fmt.Fprintln(out, "Runner: artifact output rejected or unavailable")
+			return "failure", "SourceLab runner could not retain artifact output; see its local log", nil
+		}
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(out, "Runner: isolated build exited unsuccessfully")
+		return "failure", "SourceLab runner build failed; see its local log", nil
+	}
+	return "success", "SourceLab runner build passed", nil
+}
+
+const maxReportAttempts = 6
+
+func (s *service) report(ctx context.Context, j *job, now time.Time) {
+	if !slices.Contains(s.c.Branches, j.Branch) {
+		j.State, j.Updated, j.Message = "report_failed", now, "Branch is no longer enabled; report not sent"
+		return
+	}
+	token, err := readSecret(s.c.StatusToken, 4096)
+	if err != nil {
+		j.State, j.Updated, j.Message = "report_failed", now, "Status credential unavailable; report not sent"
+		return
+	}
+	body, err := json.Marshal(map[string]string{"repository_id": s.c.RepositoryID, "branch_id": j.Branch, "revision": j.Revision, "state": j.Result, "description": j.Message})
+	if err != nil {
+		j.State, j.Updated, j.Message = "report_failed", now, "Could not encode revision report"
+		return
+	}
+	endpoint := strings.TrimRight(s.c.SourceLabURL, "/") + "/api/v1/ci/revision-status"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		j.State, j.Updated, j.Message = "report_failed", now, "Invalid revision report URL"
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	status, retryAfter := 0, 0
+	resp, err := s.client.Do(req)
+	if resp != nil {
+		status = resp.StatusCode
+		retryAfter, _ = strconv.Atoi(resp.Header.Get("Retry-After"))
+		resp.Body.Close()
+	}
+	// Don't spend a retry on graceful shutdown.
+	if ctx.Err() != nil {
+		return
+	}
+	j.Attempts++
+	j.Updated = now
+	switch {
+	case err == nil && status >= 200 && status < 300:
+		j.State, j.Next = "reported", time.Time{}
+	case j.Attempts < maxReportAttempts && (err != nil || status == 429 || status >= 500):
+		seconds := 5 << (j.Attempts - 1)
+		j.Next = now.Add(time.Duration(min(300, max(seconds, retryAfter))) * time.Second)
+	default:
+		j.State, j.Next = "report_failed", time.Time{}
+		if status > 0 {
+			j.Message = fmt.Sprintf("SourceLab did not accept revision report (HTTP %d)", status)
+		} else {
+			j.Message = "SourceLab unreachable while reporting revision status"
+		}
+	}
+}

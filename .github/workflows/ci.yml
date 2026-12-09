@@ -1,0 +1,30 @@
+name: Runner CI
+
+on:
+  pull_request:
+  push:
+    branches: [Dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Linux build and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Format, vet and test
+        run: |
+          test -z "$(gofmt -l cmd internal)"
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Build Linux binaries
+        run: |
+          CGO_ENABLED=0 GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/sourcelab-runner-amd64" ./cmd/sourcelab-runner
+          CGO_ENABLED=0 GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/sourcelab-runner-arm64" ./cmd/sourcelab-runner
