@@ -40,15 +40,19 @@ func Serve(ctx context.Context, c Config, logger *log.Logger) error {
 	if err := c.validate(); err != nil {
 		return err
 	}
+	token := c.StatusToken
+	if c.serverJobs() {
+		token = c.RunnerToken
+	}
 	for _, f := range []struct {
 		name, path string
 		limit      int
-	}{{"native read", c.LoreToken, 4096}, {"status", c.StatusToken, 4096}} {
+	}{{"native read", c.LoreToken, 4096}, {"job or status", token, 4096}} {
 		if _, err := readSecret(f.path, f.limit); err != nil {
 			return fmt.Errorf("%s credential: %w", f.name, err)
 		}
 	}
-	if !c.pollsLore() {
+	if !c.pollsLore() && !c.serverJobs() {
 		if _, err := readSecret(c.WebhookSecret, 256); err != nil {
 			return fmt.Errorf("webhook credential: %w", err)
 		}
@@ -69,6 +73,10 @@ func Serve(ctx context.Context, c Config, logger *log.Logger) error {
 		return err
 	}
 	s := &service{c: c, q: q, client: client, wake: make(chan struct{}, 1), logger: logger, now: time.Now, build: dockerBuild}
+	if c.serverJobs() {
+		s.logger.Print("SourceLab runner requesting jobs over outbound HTTPS")
+		return s.work(ctx)
+	}
 	if c.pollsLore() {
 		return s.servePoll(ctx)
 	}
@@ -168,10 +176,26 @@ func (s *service) work(ctx context.Context) error {
 	for ctx.Err() == nil {
 		j, ok := s.q.next(s.now())
 		if !ok {
+			if s.c.serverJobs() {
+				err := s.claim(ctx)
+				if errors.Is(err, errWorkerRevoked) {
+					return err
+				}
+				if err == nil {
+					continue
+				}
+				if !errors.Is(err, errNoServerJob) && ctx.Err() == nil {
+					s.logger.Print("SourceLab job claim unavailable; retrying")
+				}
+			}
+			delay := time.Second
+			if s.c.serverJobs() {
+				delay = 3 * time.Second
+			}
 			select {
 			case <-ctx.Done():
 			case <-s.wake:
-			case <-time.After(time.Second):
+			case <-time.After(delay):
 			}
 			continue
 		}
@@ -183,7 +207,11 @@ func (s *service) work(ctx context.Context) error {
 				return err
 			}
 			var fatalErr error
-			j.Result, j.Message, fatalErr = s.execute(ctx, &j)
+			if s.c.serverJobs() {
+				j.Result, j.Message, fatalErr = s.executeLeased(ctx, &j)
+			} else {
+				j.Result, j.Message, fatalErr = s.execute(ctx, &j)
+			}
 			if fatalErr != nil {
 				return fatalErr
 			}
@@ -202,7 +230,11 @@ func (s *service) work(ctx context.Context) error {
 			}
 			j.Result, j.Message, j.State, j.Updated = "cancelled", "Runner interrupted before recording a build result", "reporting", now
 		case "reporting":
-			s.report(ctx, &j, now)
+			if s.c.serverJobs() {
+				s.reportServerJob(ctx, &j, now)
+			} else {
+				s.report(ctx, &j, now)
+			}
 		}
 		if err := s.q.replace(j); err != nil {
 			return err
@@ -215,7 +247,7 @@ func (s *service) work(ctx context.Context) error {
 }
 
 func (s *service) execute(parent context.Context, j *job) (string, string, error) {
-	if !slices.Contains(s.c.Branches, j.Branch) {
+	if !s.c.serverJobs() && !slices.Contains(s.c.Branches, j.Branch) {
 		return "cancelled", "Branch is no longer enabled in the runner", nil
 	}
 	ctx, cancel := context.WithTimeout(parent, s.c.timeout())

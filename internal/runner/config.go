@@ -36,6 +36,7 @@ type Config struct {
 	Branches         []string `toml:"branches"`
 	WebhookSecret    string   `toml:"webhook_secret_file"`
 	LoreToken        string   `toml:"lore_token_file"`
+	RunnerToken      string   `toml:"runner_token_file"`
 	StatusToken      string   `toml:"status_token_file"`
 	Image            string   `toml:"image"`
 	Command          []string `toml:"command"`
@@ -60,9 +61,15 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, errors.New("cannot read runner config")
 	}
-	c := Config{Listen: "127.0.0.1:9088", Trigger: "webhook", PollSeconds: 60, TimeoutSeconds: 900, MemoryMiB: 2048, WorkMiB: 1024, CPUs: 2, RetainedMiB: 512, DockerSocket: "/var/run/docker.sock"}
+	c := Config{Listen: "127.0.0.1:9088", PollSeconds: 60, TimeoutSeconds: 900, MemoryMiB: 2048, WorkMiB: 1024, CPUs: 2, RetainedMiB: 512, DockerSocket: "/var/run/docker.sock"}
 	if err := toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c); err != nil {
 		return Config{}, errors.New("invalid runner TOML or unknown setting")
+	}
+	if c.Trigger == "" {
+		c.Trigger = "server_jobs"
+		if c.StatusToken != "" && c.RunnerToken == "" {
+			c.Trigger = "webhook" // compatibility with pre-queue TOML
+		}
 	}
 	return c, c.validate()
 }
@@ -108,6 +115,10 @@ func loopbackOrigin(raw string) bool {
 
 func (c Config) validate() error {
 	switch c.Trigger {
+	case "server_jobs":
+		if c.StatusToken != "" || c.WebhookSecret != "" || len(c.Branches) != 0 {
+			return errors.New("server_jobs uses only the runner credential and branches selected in SourceLab")
+		}
 	case "", "webhook":
 		host, port, err := net.SplitHostPort(c.Listen)
 		if err != nil || port == "" || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
@@ -118,7 +129,7 @@ func (c Config) validate() error {
 			return errors.New("lore_poll requires a 15–1800 second interval and no webhook secret")
 		}
 	default:
-		return errors.New("trigger must be webhook or lore_poll")
+		return errors.New("trigger must be server_jobs, webhook or lore_poll")
 	}
 	if !origin(c.SourceLabURL, "https", false) || !origin(c.LoreURL, "lores", true) {
 		return errors.New("set an HTTPS SourceLab origin and a TLS lores:// repository URL")
@@ -126,8 +137,13 @@ func (c Config) validate() error {
 	if !origin(c.authURL(), "https", false) && !loopbackOrigin(c.authURL()) {
 		return errors.New("Lore auth must use an HTTPS origin (HTTP only on loopback)")
 	}
-	paths := []string{c.StateDirectory, c.LoreBinary, c.DockerBinary, c.DockerSocket, c.LoreToken, c.StatusToken}
-	if !c.pollsLore() {
+	paths := []string{c.StateDirectory, c.LoreBinary, c.DockerBinary, c.DockerSocket, c.LoreToken}
+	if c.serverJobs() {
+		paths = append(paths, c.RunnerToken)
+	} else {
+		paths = append(paths, c.StatusToken)
+	}
+	if !c.pollsLore() && !c.serverJobs() {
 		paths = append(paths, c.WebhookSecret)
 	}
 	for _, p := range paths {
@@ -138,8 +154,8 @@ func (c Config) validate() error {
 	if c.CAFile != "" && (!filepath.IsAbs(c.CAFile) || filepath.Clean(c.CAFile) != c.CAFile || strings.ContainsAny(c.CAFile, "\r\n\x00")) {
 		return errors.New("ca_file must be a clean absolute path")
 	}
-	if !uuidID(c.RepositoryID) || !hexID(c.LoreRepositoryID, 32) || len(c.Branches) == 0 || len(c.Branches) > 32 {
-		return errors.New("configure one exact SourceLab repository, its native ID and 1–32 native branch IDs")
+	if !uuidID(c.RepositoryID) || !hexID(c.LoreRepositoryID, 32) || (!c.serverJobs() && len(c.Branches) == 0) || len(c.Branches) > 32 {
+		return errors.New("configure the SourceLab and native repository IDs, and branch IDs for a legacy trigger")
 	}
 	seen := map[string]bool{}
 	for _, id := range c.Branches {
@@ -196,3 +212,5 @@ func (c Config) timeout() time.Duration { return time.Duration(c.TimeoutSeconds)
 func containerName(dir, id string) string {
 	return fmt.Sprintf("sourcelab-runner-%x", stableID(dir+"\x00"+id))
 }
+
+func (c Config) serverJobs() bool { return c.Trigger == "server_jobs" }
