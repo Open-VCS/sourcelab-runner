@@ -39,8 +39,8 @@ license="$p/usr/share/licenses/sourcelab-runner"
 mkdir -p "$p/usr/bin" "$p/usr/lib/sourcelab-runner" "$p/usr/lib/systemd/system" "$doc" "$license/lore"
 install -m 0755 "$b/bin/sourcelab-runner" "$p/usr/bin/"
 install -m 0755 "$b/bin/lore" "$p/usr/lib/sourcelab-runner/"
-install -m 0644 "$b/runner.example.toml" "$doc/"
-install -m 0644 "$b/sourcelab-runner.service" "$p/usr/lib/systemd/system/"
+install -m 0644 "$b/"runner{,.shared,.kubernetes}.example.toml "$doc/"
+install -m 0644 "$b/"sourcelab-runner{,-shared,-kubernetes}.service "$p/usr/lib/systemd/system/"
 install -m 0644 "$b/LICENSE" "$license/"
 install -m 0644 "$b/licenses/lore/"{LICENSE.txt,THIRD-PARTY-NOTICES.txt} "$license/lore/"
 tar -C "$p" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf "$work/rpm/SOURCES/runner-rpm-payload.tar" usr
@@ -64,7 +64,8 @@ AutoReqProv: no
 
 %description
 Standalone SourceLab Runner with the matching official Lore CLI. Requires
-an operator-configured Docker daemon. No service is started on install.
+an operator-configured Docker daemon or admitted Kubernetes executor.
+No service starts on install.
 
 %install
 mkdir -p "%{buildroot}"
@@ -75,8 +76,12 @@ tar --no-same-owner -xf "%{SOURCE0}" -C "%{buildroot}"
 %dir /usr/lib/sourcelab-runner
 /usr/lib/sourcelab-runner/lore
 /usr/lib/systemd/system/sourcelab-runner.service
+/usr/lib/systemd/system/sourcelab-runner-shared.service
+/usr/lib/systemd/system/sourcelab-runner-kubernetes.service
 %dir /usr/share/doc/sourcelab-runner
 %doc /usr/share/doc/sourcelab-runner/runner.example.toml
+%doc /usr/share/doc/sourcelab-runner/runner.shared.example.toml
+%doc /usr/share/doc/sourcelab-runner/runner.kubernetes.example.toml
 %license /usr/share/licenses/sourcelab-runner
 SPEC
 

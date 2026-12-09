@@ -149,3 +149,81 @@ func TestServiceConfigUsesOnlyScopedTokenCopies(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedSetupOnlyCreatesRootManagedSharedFiles(t *testing.T) {
+	etc := t.TempDir()
+	if err := prepareSetupMode(etc, os.Geteuid(), os.Getegid(), true); err != nil {
+		t.Fatal(err)
+	}
+	d := filepath.Join(etc, setupDir)
+	assertSetupMode(t, d, 0700)
+	for _, name := range []string{"shared.toml", "shared-runner-token"} {
+		assertSetupMode(t, filepath.Join(d, name), 0600)
+	}
+	for _, name := range []string{"runner.toml", "runner-token", "lore-token"} {
+		if _, err := os.Stat(filepath.Join(d, name)); !os.IsNotExist(err) {
+			t.Fatalf("shared setup touched %s", name)
+		}
+	}
+	token := filepath.Join(d, "shared-runner-token")
+	if err := os.WriteFile(token, []byte("operator token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareSetupMode(etc, os.Geteuid(), os.Getegid(), true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(token); err != nil || string(got) != "operator token" {
+		t.Fatal("setup replaced existing shared runner token")
+	}
+}
+
+func TestSharedServiceConfigDoesNotLoadStaticLoreToken(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "runner.toml")
+	if err := os.WriteFile(path, []byte(sharedSetupExample), 0400); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadServiceConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LoreToken != "" || cfg.RunnerToken != filepath.Join(dir, "runner-token") ||
+		cfg.CheckoutCredentialDirectory != "/run/sourcelab-runner-checkout/private" {
+		t.Fatal("shared service did not enforce its own narrow credential scope")
+	}
+	wrong := strings.ReplaceAll(sharedSetupExample, "/run/sourcelab-runner-checkout/private", "/some/other/mount")
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(wrong), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadServiceConfig(dir); err == nil {
+		t.Fatal("shared service accepted unrelated credential workspace")
+	}
+}
+
+func TestKubernetesSetupPrivatelyProvisionsSeparateCredentials(t *testing.T) {
+	parent := t.TempDir()
+	if err := prepareSetupFiles(parent, os.Geteuid(), os.Getegid(), false, true); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(parent, setupDir)
+	for _, name := range []string{"kubernetes.toml", "kubernetes-runner-token", "kubernetes-controller-token", "kubernetes-ca.pem"} {
+		st, err := os.Stat(filepath.Join(config, name))
+		if err != nil || st.Mode().Perm() != 0600 {
+			t.Fatalf("%s did not receive private permissions: %v", name, err)
+		}
+	}
+	p := filepath.Join(config, "kubernetes-runner-token")
+	if err := os.WriteFile(p, []byte("operator value"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareSetupFiles(parent, os.Geteuid(), os.Getegid(), false, true); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(p)
+	if err != nil || string(data) != "operator value" {
+		t.Fatal("setup did not preserve existing credentials")
+	}
+}

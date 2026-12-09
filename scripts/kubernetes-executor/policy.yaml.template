@@ -1,0 +1,173 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  namespace: sourcelab-proof-workload
+  name: ci-controller
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: sourcelab-proof-workload
+  name: ci-controller
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  namespace: sourcelab-proof-workload
+  name: ci-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ci-controller
+subjects:
+  - kind: ServiceAccount
+    name: ci-controller
+    namespace: sourcelab-proof-workload
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: sourcelab-proof-immutable-workloads
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        resources: ["jobs"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        resources: ["pods", "pods/ephemeralcontainers"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: exact-namespace
+      expression: 'request.namespace == "sourcelab-proof-workload"'
+  variables:
+    - name: isJob
+      expression: 'request.resource.resource == "jobs"'
+    - name: pod
+      expression: 'variables.isJob ? dyn(object).spec.template : dyn(object)'
+    - name: p
+      expression: variables.pod.spec
+    - name: c
+      expression: variables.p.containers[0]
+    - name: s
+      expression: variables.c.securityContext
+    - name: ps
+      expression: variables.p.securityContext
+  validations:
+    - expression: '!has(request.subResource) || request.subResource != "ephemeralcontainers"'
+      message: ephemeral containers are not permitted in a runner workload
+    - expression: >-
+        request.operation != "UPDATE" || object.spec == oldObject.spec
+      message: immutable runner workload spec
+    - expression: >-
+        request.operation != "CREATE" || (variables.isJob ?
+        request.userInfo.username == "system:serviceaccount:sourcelab-proof-workload:ci-controller" :
+        request.userInfo.username == "system:serviceaccount:kube-system:job-controller")
+      message: only the dedicated controller can create Jobs and only the Job controller can create Pods
+    - expression: >-
+        request.operation != "CREATE" || (variables.isJob ?
+        (object.metadata.name.matches("^sl-[a-f0-9]{32}$") && object.spec.parallelism == 1 &&
+        object.spec.completions == 1 && object.spec.backoffLimit == 0 &&
+        object.spec.podReplacementPolicy == "Failed" &&
+        object.spec.activeDeadlineSeconds == __TIMEOUT_SECONDS__ &&
+        object.spec.ttlSecondsAfterFinished == __TTL_SECONDS__ &&
+        (!has(object.spec.suspend) || !object.spec.suspend) &&
+        (!has(object.spec.manualSelector) || !object.spec.manualSelector)) :
+        (has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) == 1 &&
+        object.metadata.ownerReferences[0].controller && object.metadata.ownerReferences[0].kind == "Job" &&
+        object.metadata.ownerReferences[0].apiVersion == "batch/v1" &&
+        object.metadata.ownerReferences[0].name.matches("^sl-[a-f0-9]{32}$")))
+      message: unexpected Job lifetime, ownership or execution count
+    - expression: >-
+        request.operation != "CREATE" ||
+        (variables.p.runtimeClassName == "proof-isolated" &&
+        variables.p.serviceAccountName == "ci-workload" &&
+        !variables.p.automountServiceAccountToken &&
+        !variables.p.enableServiceLinks &&
+        (!has(variables.p.hostNetwork) || !variables.p.hostNetwork) &&
+        (!has(variables.p.hostPID) || !variables.p.hostPID) &&
+        (!has(variables.p.hostIPC) || !variables.p.hostIPC) &&
+        (!has(variables.p.shareProcessNamespace) || !variables.p.shareProcessNamespace) &&
+        !has(variables.p.nodeName) && variables.p.os.name == "linux" &&
+        variables.p.nodeSelector == {"kubernetes.io/os": "linux", "kubernetes.io/arch": "amd64",
+        "sourcelab.dev.node-restriction.kubernetes.io/runner-pool": "isolated"} &&
+        variables.p.restartPolicy == "Never" &&
+        variables.p.terminationGracePeriodSeconds == 10 &&
+        (!has(variables.p.initContainers) || size(variables.p.initContainers) == 0) &&
+        (!has(variables.p.ephemeralContainers) || size(variables.p.ephemeralContainers) == 0) &&
+        (!has(variables.p.imagePullSecrets) || size(variables.p.imagePullSecrets) == 0) &&
+        (!has(variables.p.resourceClaims) || size(variables.p.resourceClaims) == 0))
+      message: unexpected runner network, scheduling, runtime or workload identity
+    - expression: >-
+        request.operation != "CREATE" ||
+        (variables.ps.runAsNonRoot && variables.ps.runAsUser == 65532 &&
+        variables.ps.runAsGroup == 65532 && variables.ps.fsGroup == 65532 &&
+        variables.ps.supplementalGroupsPolicy == "Strict" &&
+        variables.ps.seccompProfile.type == "RuntimeDefault" &&
+        (!has(variables.ps.supplementalGroups) || size(variables.ps.supplementalGroups) == 0) &&
+        size(variables.p.containers) == 1 && variables.c.name == "workload" &&
+        variables.c.image == "__IMAGE_DIGEST__" && variables.c.imagePullPolicy == "Never" &&
+        variables.c.command == ["/usr/local/bin/sourcelab-job-gate"] &&
+        variables.c.args == ["--wait-for-staged-input"] && variables.c.workingDir == "/work" &&
+        (!has(variables.c.ports) || size(variables.c.ports) == 0) &&
+        (!has(variables.c.envFrom) || size(variables.c.envFrom) == 0) &&
+        has(variables.c.env) && size(variables.c.env) == 1 &&
+        variables.c.env[0].name == "SOURCELAB_POD_UID" &&
+        !has(variables.c.env[0].value) && variables.c.env[0].valueFrom.fieldRef.fieldPath == "metadata.uid" &&
+        !has(variables.c.env[0].valueFrom.secretKeyRef) && !has(variables.c.env[0].valueFrom.configMapKeyRef) &&
+        !has(variables.c.env[0].valueFrom.resourceFieldRef) &&
+        !has(variables.c.lifecycle) && !has(variables.c.startupProbe) &&
+        !has(variables.c.livenessProbe) && !has(variables.c.readinessProbe) &&
+        (!has(variables.c.volumeDevices) || size(variables.c.volumeDevices) == 0) &&
+        variables.s.readOnlyRootFilesystem && !variables.s.allowPrivilegeEscalation &&
+        !variables.s.privileged && variables.s.capabilities.drop == ["ALL"] &&
+        (!has(variables.s.capabilities.add) || size(variables.s.capabilities.add) == 0) &&
+        !has(variables.s.runAsUser) && !has(variables.s.runAsGroup) && !has(variables.s.seccompProfile))
+      message: unapproved image, command, UID metadata, secret exposure or container security context
+    - expression: >-
+        request.operation != "CREATE" ||
+        (variables.pod.metadata.annotations == {
+        "dev.gvisor.empty-dir.work.force-shared": "true",
+        "dev.gvisor.empty-dir.artifacts.force-shared": "true",
+        "dev.gvisor.empty-dir.tmp.force-shared": "true"} &&
+        size(variables.p.volumes) == 3 &&
+        variables.p.volumes.all(v, v.emptyDir.medium == "Memory" &&
+        ((v.name == "work" && v.emptyDir.sizeLimit == "256Mi") ||
+        (v.name == "artifacts" && v.emptyDir.sizeLimit == "__ARTIFACTS_SIZE__") ||
+        (v.name == "tmp" && v.emptyDir.sizeLimit == "__TEMP_SIZE__"))) &&
+        size(variables.c.volumeMounts) == 3 &&
+        variables.c.volumeMounts.all(m, m.mountPath == "/" + m.name &&
+        m.name in ["work", "artifacts", "tmp"] && !has(m.subPath) &&
+        !has(m.subPathExpr) && !has(m.mountPropagation)) &&
+        variables.c.resources.requests == variables.c.resources.limits &&
+        (!has(variables.c.resources.claims) || size(variables.c.resources.claims) == 0) &&
+        size(variables.c.resources.limits) == 3 &&
+        quantity(variables.c.resources.limits.cpu).compareTo(quantity("__CPU__")) == 0 &&
+        quantity(variables.c.resources.limits.memory).compareTo(quantity("__MEMORY__")) == 0 &&
+        quantity(variables.c.resources.limits["ephemeral-storage"]).compareTo(quantity("128Mi")) == 0)
+      message: disallowed runtime override, unbounded resources or unsupported volume
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: sourcelab-proof-immutable-workloads
+spec:
+  policyName: sourcelab-proof-immutable-workloads
+  validationActions: ["Deny"]

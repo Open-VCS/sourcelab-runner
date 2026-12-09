@@ -20,7 +20,10 @@ import (
 
 // Configuration is trusted operator input, separate from the build checkout.
 type Config struct {
-	RepositoryPipeline bool `toml:"repository_pipeline"`
+	Executor                    string            `toml:"executor"`
+	Kubernetes                  *KubernetesConfig `toml:"kubernetes"`
+	CheckoutCredentialDirectory string            `toml:"checkout_credential_directory"`
+	RepositoryPipeline          bool              `toml:"repository_pipeline"`
 
 	Listen           string   `toml:"listen"`
 	Trigger          string   `toml:"trigger"`
@@ -55,9 +58,11 @@ type Config struct {
 const maxConfig = 32 << 10
 
 const (
-	serverJobsTrigger     = "server_jobs"
-	serverPoolJobsTrigger = "server_pool_jobs"
-	poolRunnerTokenPrefix = "sl_pool_runner_"
+	serverJobsTrigger       = "server_jobs"
+	serverPoolJobsTrigger   = "server_pool_jobs"
+	sharedJobsTrigger       = "server_shared_jobs"
+	sharedRunnerTokenPrefix = "sl_shared_runner_"
+	poolRunnerTokenPrefix   = "sl_pool_runner_"
 )
 
 var pinnedImage = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)?@sha256:[0-9a-f]{64}$|^sha256:[0-9a-f]{64}$`)
@@ -71,9 +76,12 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, errors.New("cannot read runner config")
 	}
-	c := Config{Listen: "127.0.0.1:9088", PollSeconds: 60, TimeoutSeconds: 900, MemoryMiB: 2048, WorkMiB: 1024, CPUs: 2, RetainedMiB: 512, DockerSocket: "/var/run/docker.sock"}
+	c := Config{Listen: "127.0.0.1:9088", PollSeconds: 60, TimeoutSeconds: 900, MemoryMiB: 2048, WorkMiB: 1024, CPUs: 2, RetainedMiB: 512}
 	if err := toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c); err != nil {
 		return Config{}, errors.New("invalid runner TOML or unknown setting")
+	}
+	if !c.kubernetesExecutor() && c.DockerSocket == "" {
+		c.DockerSocket = "/var/run/docker.sock"
 	}
 	if c.Trigger == "" {
 		c.Trigger = serverJobsTrigger
@@ -136,14 +144,24 @@ func nativeRepositoryURL(raw string) bool {
 	return net.ParseIP(u.Hostname()).IsLoopback()
 }
 
+func cleanConfigPath(p string) bool {
+	return filepath.IsAbs(p) && filepath.Clean(p) == p && !strings.ContainsAny(p, ",\r\n\x00")
+}
+
 func (c Config) validate() error {
+	if c.Executor != "" && c.Executor != "docker" && !c.kubernetesExecutor() {
+		return errors.New("executor must be docker or kubernetes")
+	}
+	if !c.kubernetesExecutor() && c.Kubernetes != nil {
+		return errors.New("kubernetes settings require the Kubernetes executor")
+	}
 	switch c.Trigger {
-	case serverJobsTrigger, serverPoolJobsTrigger:
+	case serverJobsTrigger, serverPoolJobsTrigger, sharedJobsTrigger:
 		if c.StatusToken != "" || c.WebhookSecret != "" || len(c.Branches) != 0 {
 			return fmt.Errorf("%s uses only the runner credential and branches selected in SourceLab", c.Trigger)
 		}
 		if c.poolJobs() && (!c.RepositoryPipeline || len(c.Command) != 0) {
-			return errors.New("server_pool_jobs requires repository_pipeline = true and no operator command")
+			return errors.New(c.Trigger + " requires repository_pipeline = true and no operator command")
 		}
 	case "", "webhook":
 		host, port, err := net.SplitHostPort(c.Listen)
@@ -155,18 +173,33 @@ func (c Config) validate() error {
 			return errors.New("lore_poll requires a 15–1800 second interval and no webhook secret")
 		}
 	default:
-		return errors.New("trigger must be server_jobs, server_pool_jobs, webhook or lore_poll")
+		return errors.New("trigger must be server_jobs, server_pool_jobs, server_shared_jobs, webhook or lore_poll")
 	}
 	if !origin(c.SourceLabURL, "https", false) {
 		return errors.New("set an HTTPS SourceLab origin")
 	}
-	if !nativeRepositoryURL(c.LoreURL) {
-		return errors.New("set a lores:// repository URL, or lore:// with a literal loopback IP for a same-host worker")
+	if c.sharedJobs() {
+		if !sharedNativeOrigin(c.LoreURL) || !origin(c.authURL(), "https", false) {
+			return errors.New("shared runner requires a pinned lores:// authority (lore:// on literal loopback only) and HTTPS Lore auth")
+		}
+		if c.LoreToken != "" || c.RepositoryID != "" || c.LoreRepositoryID != "" {
+			return errors.New("shared runner must not configure static repository IDs or a static native credential")
+		}
+	} else if !nativeRepositoryURL(c.LoreURL) || c.CheckoutCredentialDirectory != "" {
+		return errors.New("set a lores:// repository URL, or lore:// with a literal loopback IP for a same-host worker; credential directory is shared-only")
 	}
 	if !origin(c.authURL(), "https", false) && !loopbackOrigin(c.authURL()) {
 		return errors.New("Lore auth must use an HTTPS origin (HTTP only on loopback)")
 	}
-	paths := []string{c.StateDirectory, c.LoreBinary, c.DockerBinary, c.DockerSocket, c.LoreToken}
+	paths := []string{c.StateDirectory, c.LoreBinary}
+	if !c.kubernetesExecutor() {
+		paths = append(paths, c.DockerBinary, c.DockerSocket)
+	}
+	if c.sharedJobs() {
+		paths = append(paths, c.CheckoutCredentialDirectory)
+	} else {
+		paths = append(paths, c.LoreToken)
+	}
 	if c.serverJobs() {
 		paths = append(paths, c.RunnerToken)
 	} else {
@@ -176,14 +209,14 @@ func (c Config) validate() error {
 		paths = append(paths, c.WebhookSecret)
 	}
 	for _, p := range paths {
-		if !filepath.IsAbs(p) || filepath.Clean(p) != p || strings.ContainsAny(p, ",\r\n\x00") {
+		if !cleanConfigPath(p) {
 			return errors.New("state, executable and secret paths must be clean absolute paths without commas")
 		}
 	}
 	if c.CAFile != "" && (!filepath.IsAbs(c.CAFile) || filepath.Clean(c.CAFile) != c.CAFile || strings.ContainsAny(c.CAFile, "\r\n\x00")) {
 		return errors.New("ca_file must be a clean absolute path")
 	}
-	if !uuidID(c.RepositoryID) || !hexID(c.LoreRepositoryID, 32) || (!c.serverJobs() && len(c.Branches) == 0) || len(c.Branches) > 32 {
+	if !c.sharedJobs() && (!uuidID(c.RepositoryID) || !hexID(c.LoreRepositoryID, 32)) || (!c.serverJobs() && len(c.Branches) == 0) || len(c.Branches) > 32 {
 		return errors.New("configure the SourceLab and native repository IDs, and branch IDs for a legacy trigger")
 	}
 	seen := map[string]bool{}
@@ -198,7 +231,7 @@ func (c Config) validate() error {
 	}
 	if c.RepositoryPipeline {
 		if !c.serverJobs() || len(c.Command) != 0 {
-			return errors.New("repository_pipeline requires server_jobs or server_pool_jobs without an operator command")
+			return errors.New("repository_pipeline requires server job mode without an operator command")
 		}
 	} else if !validBuildCommand(c.Command) {
 		return errors.New("set a valid operator build command")
@@ -217,6 +250,9 @@ func (c Config) validate() error {
 		c.RetainedMiB < 0 || c.RetainedMiB > 16384 ||
 		c.ArtifactMiB > 0 && c.RetainedMiB < c.ArtifactMiB+artifactOverheadMiB {
 		return errors.New("invalid per-build or retained artifact limit")
+	}
+	if c.kubernetesExecutor() {
+		return c.validateKubernetesConfig()
 	}
 	return nil
 }
@@ -252,14 +288,16 @@ func containerName(dir, id string) string {
 
 func (c Config) serverJobs() bool { return c.Trigger == serverJobsTrigger || c.poolJobs() }
 
-func (c Config) poolJobs() bool { return c.Trigger == serverPoolJobsTrigger }
+func (c Config) poolJobs() bool { return c.Trigger == serverPoolJobsTrigger || c.sharedJobs() }
+
+func (c Config) sharedJobs() bool { return c.Trigger == sharedJobsTrigger }
 
 func (c Config) readRunnerToken() (string, error) {
 	token, err := readSecret(c.RunnerToken, 4096)
 	if err != nil {
 		return "", err
 	}
-	if strings.HasPrefix(token, poolRunnerTokenPrefix) != c.poolJobs() {
+	if strings.HasPrefix(token, sharedRunnerTokenPrefix) != c.sharedJobs() || strings.HasPrefix(token, poolRunnerTokenPrefix) != (c.Trigger == serverPoolJobsTrigger) {
 		return "", errors.New("runner credential does not match the configured job mode")
 	}
 	return token, nil

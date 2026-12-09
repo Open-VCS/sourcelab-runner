@@ -22,6 +22,8 @@ const (
 )
 
 type job struct {
+	RepositoryID     string    `json:"repository_id,omitempty"`
+	NativeID         string    `json:"native_repository_id,omitempty"`
 	ID               string    `json:"delivery_id"`
 	Lease            string    `json:"job_lease,omitempty"`
 	OutputCapability string    `json:"output_capability,omitempty"`
@@ -127,7 +129,7 @@ func (q *queue) load(c Config) error {
 			f.Close()
 			if err != nil || len(b) > 4096 || json.Unmarshal(b, &j) != nil ||
 				!uuidID(j.ID) || (c.serverJobs() && !uuidID(j.Lease)) || (!c.serverJobs() && j.Lease != "") || !hexID(j.Branch, 32) || !hexID(j.Revision, 64) || name != j.key()+".json" ||
-				(c.poolJobs() && j.OutputCapability != "") || !validJobState(j.State) || j.Created.IsZero() || j.Updated.IsZero() || !validArtifactReceipt(j) {
+				(!validJobRepository(c, j)) || (c.poolJobs() && j.OutputCapability != "") || !validJobState(j.State) || j.Created.IsZero() || j.Updated.IsZero() || !validArtifactReceipt(j) {
 				return errors.New("invalid runner job record")
 			}
 			if len(q.rows) >= maxRecords {
@@ -142,6 +144,13 @@ func (q *queue) load(c Config) error {
 			return readErr
 		}
 	}
+}
+
+func validJobRepository(c Config, j job) bool {
+	if c.sharedJobs() {
+		return uuidID(j.RepositoryID) && hexID(j.NativeID, 32)
+	}
+	return j.RepositoryID == "" && j.NativeID == ""
 }
 
 func validArtifactReceipt(j job) bool {
@@ -206,14 +215,17 @@ func (q *queue) enqueue(e event, now time.Time) error {
 func (q *queue) enqueueJob(j job, now time.Time) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if _, exists := q.rows[j.key()]; exists {
+	if saved, exists := q.rows[j.key()]; exists {
+		if j.Lease != "" && (saved.ID != j.ID || saved.RepositoryID != j.RepositoryID || saved.NativeID != j.NativeID) {
+			return errWebhookShape
+		}
 		return nil
 	}
 	var pending int
 	var evict []job
 	for _, saved := range q.rows {
 		if saved.ID == j.ID && saved.Lease == j.Lease {
-			if saved.key() != j.key() {
+			if saved.key() != j.key() || saved.RepositoryID != j.RepositoryID || saved.NativeID != j.NativeID {
 				return errWebhookShape
 			}
 			return nil
@@ -265,6 +277,12 @@ func (q *queue) replace(j job) error {
 }
 
 func (c Config) queueScopeSuffix() string {
+	if c.kubernetesExecutor() {
+		return "\x00" + c.Trigger + "\x00" + c.CheckoutCredentialDirectory + "\x00kubernetes\x00" + c.Kubernetes.APIOrigin + "\x00" + c.Kubernetes.Namespace
+	}
+	if c.sharedJobs() {
+		return "\x00" + c.Trigger + "\x00" + c.CheckoutCredentialDirectory
+	}
 	if c.serverJobs() {
 		return "\x00" + c.Trigger
 	}

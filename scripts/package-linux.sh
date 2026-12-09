@@ -59,7 +59,8 @@ mkdir -p "$work/lore" "$bundle/bin" "$bundle/licenses/lore"
 tar -xzf "$work/$asset" -C "$work/lore" ./lore ./LICENSE.txt ./THIRD-PARTY-NOTICES.txt
 install -m 0755 "$work/lore/lore" "$bundle/bin/lore"
 install -m 0644 "$work/lore/LICENSE.txt" "$work/lore/THIRD-PARTY-NOTICES.txt" "$bundle/licenses/lore/"
-install -m 0644 "$root/LICENSE" "$root/cmd/sourcelab-runner/runner.example.toml" "$root/packaging/sourcelab-runner.service" "$bundle/"
+install -m 0644 "$root/LICENSE" "$root/cmd/sourcelab-runner/"runner{,.shared,.kubernetes}.example.toml \
+    "$root/packaging/"sourcelab-runner{,-shared,-kubernetes}.service "$bundle/"
 
 (
     cd "$root"
@@ -85,7 +86,7 @@ fi
     sha256sum --check --strict --quiet SHA256SUMS
 )
 tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-    -C "$bundle" -cf - LICENSE SHA256SUMS bin licenses runner.example.toml sourcelab-runner.service |
+    -C "$bundle" -cf - LICENSE SHA256SUMS bin licenses runner{,.shared,.kubernetes}.example.toml sourcelab-runner{,-shared,-kubernetes}.service |
     gzip -n > "$publish/$filename"
 gzip -t "$publish/$filename"
 
@@ -98,8 +99,8 @@ mkdir -p "$deb/DEBIAN" "$deb/usr/bin" "$deb/usr/lib/sourcelab-runner" "$deb/usr/
 install -m 0755 "$bundle/bin/sourcelab-runner" "$deb/usr/bin/"
 install -m 0755 "$bundle/bin/lore" "$deb/usr/lib/sourcelab-runner/"
 install -m 0644 "$bundle/LICENSE" "$doc/copyright"
-install -m 0644 "$bundle/runner.example.toml" "$doc/"
-install -m 0644 "$bundle/sourcelab-runner.service" "$deb/usr/lib/systemd/system/"
+install -m 0644 "$bundle/"runner{,.shared,.kubernetes}.example.toml "$doc/"
+install -m 0644 "$bundle/"sourcelab-runner{,-shared,-kubernetes}.service "$deb/usr/lib/systemd/system/"
 install -m 0644 "$bundle/licenses/lore/"{LICENSE.txt,THIRD-PARTY-NOTICES.txt} "$doc/lore/"
 cat > "$deb/DEBIAN/control" <<CONTROL
 Package: sourcelab-runner
@@ -112,7 +113,7 @@ Homepage: https://github.com/Open-VCS/sourcelab-runner
 Depends: libc6 (>= 2.39), libgcc-s1, ca-certificates
 Description: Standalone SourceLab CI job worker
  Includes the official Lore CLI pinned by this SourceLab Runner release.
- Requires an operator-configured Docker daemon; nothing starts on install.
+ Configure Docker or an admitted Kubernetes executor; no service starts on install.
 CONTROL
 SOURCE_DATE_EPOCH=0 dpkg-deb --root-owner-group -Zgzip --build "$deb" "$publish/$debname"
 (cd "$publish" && sha256sum "$filename" > "$filename.sha256" && sha256sum "$debname" > "$debname.sha256")

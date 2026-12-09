@@ -1,0 +1,28 @@
+executor = "kubernetes"
+trigger = "server_shared_jobs"
+repository_pipeline = true
+sourcelab_url = "https://forge.example.invalid"
+lore_url = "lores://lore.example.invalid:41337"
+lore_binary = "/usr/lib/sourcelab-runner/lore"
+state_directory = "/var/lib/sourcelab-runner-kubernetes"
+checkout_credential_directory = "/run/sourcelab-runner-checkout/private"
+runner_token_file = "/etc/sourcelab-runner/kubernetes-runner-token"
+image = "registry.example.invalid/sourcelab/workload@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+timeout_seconds = 120
+memory_mib = 768
+work_mib = 256
+cpus = 1
+
+[kubernetes]
+api_origin = "https://kubernetes.example.invalid:6443"
+ca_file = "/etc/sourcelab-runner/kubernetes-ca.pem"
+token_file = "/etc/sourcelab-runner/kubernetes-controller-token"
+namespace = "sourcelab-workloads"
+service_account = "sourcelab-workload"
+runtime_class = "sourcelab-gvisor"
+node_pool = "isolated"
+ephemeral_mib = 128
+temp_mib = 32
+source_archive_mib = 128
+source_file_mib = 64
+source_entries = 1024

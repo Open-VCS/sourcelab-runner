@@ -1,0 +1,40 @@
+name: Disposable Kubernetes isolation proof
+
+on:
+  pull_request:
+    branches: [Dev]
+    paths:
+      - '.github/workflows/kubernetes-proof.yml'
+      - 'cmd/sourcelab-job-gate/**'
+      - 'internal/runner/kubernetes*.go'
+      - 'internal/kubernetesexecutor/**'
+      - 'scripts/kubernetes*'
+      - 'scripts/kubernetes-executor/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify actual Kubernetes Job with gVisor network disabled
+        env:
+          SOURCELAB_TEST_ACTUAL_KUBE_GATE: "1"
+        run: |
+          set -euo pipefail
+          gate="$RUNNER_TEMP/sourcelab-job-gate"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$gate" ./cmd/sourcelab-job-gate
+          SOURCELAB_PROOF_GATE_BINARY="$gate" \
+          SOURCELAB_PROOF_GATE_SHA256="$(sha256sum "$gate" | cut -d' ' -f1)" \
+            bash scripts/kubernetes-isolation-proof.sh
