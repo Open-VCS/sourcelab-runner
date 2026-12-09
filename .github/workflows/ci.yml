@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [Dev]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -24,11 +25,6 @@ jobs:
           test -z "$(gofmt -l cmd internal)"
           go vet ./...
           go test -race -count=1 ./...
-      - name: Build Linux binaries
-        run: |
-          CGO_ENABLED=0 GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/sourcelab-runner-amd64" ./cmd/sourcelab-runner
-          CGO_ENABLED=0 GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/sourcelab-runner-arm64" ./cmd/sourcelab-runner
-
       - name: Execute a runner job using real Docker
         run: |
           set -euo pipefail
@@ -36,3 +32,96 @@ jobs:
           docker pull "$image"
           SOURCELAB_TEST_DOCKER_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$image")" \
             go test -count=1 -v -run '^TestDockerIntegrationBuild$' ./internal/runner
+
+  bundle:
+    name: Linux ${{ matrix.arch }} bundle
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            os: ubuntu-24.04
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Package Runner and pinned official Lore
+        env:
+          RUNNER_TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          bash -n scripts/package-linux.sh
+          package_version="0.0.0~dev.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            package_version="${GITHUB_REF_NAME#v}"
+            package_version="${package_version/-/~}"
+          fi
+          export SOURCELAB_RUNNER_PACKAGE_VERSION="$package_version"
+          scripts/package-linux.sh "$RUNNER_TARGET_ARCH" "$RUNNER_TEMP/bundle"
+          name="sourcelab-runner-linux-$RUNNER_TARGET_ARCH.tar.gz"
+          debname="sourcelab-runner_${package_version}_$RUNNER_TARGET_ARCH.deb"
+          cd "$RUNNER_TEMP/bundle"
+          sha256sum --check --strict "$name.sha256"
+          mkdir -p "$RUNNER_TEMP/unpacked-bundle"
+          tar -xzf "$name" -C "$RUNNER_TEMP/unpacked-bundle"
+          cd "$RUNNER_TEMP/unpacked-bundle"
+          sha256sum --check --strict SHA256SUMS
+          ./bin/sourcelab-runner -h
+          ./bin/lore --version
+          cd "$RUNNER_TEMP/bundle"
+          sha256sum --check --strict "$debname.sha256"
+          test "$(dpkg-deb --field "$debname" Architecture)" = "$RUNNER_TARGET_ARCH"
+          test "$(dpkg-deb --field "$debname" Version)" = "$package_version"
+          dpkg-deb --raw-extract "$debname" "$RUNNER_TEMP/unpacked-deb"
+          cd "$RUNNER_TEMP/unpacked-deb"
+          test "$(ls -A DEBIAN)" = control
+          test "$(ls -A | sort | xargs)" = "DEBIAN usr"
+          ./usr/bin/sourcelab-runner -h
+          ./usr/lib/sourcelab-runner/lore --version
+          cmp ./usr/bin/sourcelab-runner "$RUNNER_TEMP/unpacked-bundle/bin/sourcelab-runner"
+          cmp ./usr/lib/sourcelab-runner/lore "$RUNNER_TEMP/unpacked-bundle/bin/lore"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sourcelab-runner-linux-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/bundle/sourcelab-runner-linux-${{ matrix.arch }}.tar.gz*
+            ${{ runner.temp }}/bundle/sourcelab-runner_*_${{ matrix.arch }}.deb*
+          compression-level: 0
+          if-no-files-found: error
+
+  release:
+    name: Publish version-tagged bundles
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [go, bundle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: sourcelab-runner-linux-*
+          merge-multiple: true
+          path: bundles
+      - name: Publish the verified release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd bundles
+          for arch in amd64 arm64; do
+            sha256sum --check --strict "sourcelab-runner-linux-$arch.tar.gz.sha256"
+            checksums=(sourcelab-runner_*_"$arch".deb.sha256)
+            test "${#checksums[@]}" -eq 1
+            sha256sum --check --strict "${checksums[0]}"
+          done
+          opts=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then opts+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${opts[@]}" \
+            sourcelab-runner-linux-{amd64,arm64}.tar.gz{,.sha256} sourcelab-runner_*.deb sourcelab-runner_*.deb.sha256
