@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 514" role="img" aria-labelledby="title desc">
+  <title id="title">SourceLab Runner build flow</title>
+  <desc id="desc">Runner build flow: poll SourceLab, check out the exact Lore revision, build in isolated Docker or Kubernetes, and report the result.</desc>
+  <rect width="640" height="514" rx="28" fill="#11161f"/>
+  <text x="42" y="61" fill="#f5f8ff" font-family="system-ui, sans-serif" font-size="31" font-weight="700">SourceLab Runner build flow</text>
+  <g font-family="system-ui, sans-serif">
+    <rect x="41" y="89" width="558" height="82" rx="15" fill="#202b3b" stroke="#41546d" stroke-width="2"/>
+    <circle cx="72" cy="121" r="14" fill="#86dcff"/>
+    <text x="72" y="127" text-anchor="middle" fill="#11202c" font-size="16" font-weight="700">1</text>
+    <text x="100" y="122" fill="#eff6ff" font-size="25" font-weight="700">Poll SourceLab</text>
+    <text x="100" y="151" fill="#c2d4e9" font-size="19">Request a job over HTTPS and receive a lease.</text>
+  </g>
+  <path d="M320 173v14m-5-5 5 5 5-5" fill="none" stroke="#86dcff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="system-ui, sans-serif">
+    <rect x="41" y="191" width="558" height="82" rx="15" fill="#202b3b" stroke="#41546d" stroke-width="2"/>
+    <circle cx="72" cy="223" r="14" fill="#86dcff"/>
+    <text x="72" y="229" text-anchor="middle" fill="#11202c" font-size="16" font-weight="700">2</text>
+    <text x="100" y="224" fill="#eff6ff" font-size="25" font-weight="700">Check out Lore</text>
+    <text x="100" y="253" fill="#c2d4e9" font-size="19">Verify the exact revision with the official Lore CLI.</text>
+  </g>
+  <path d="M320 275v14m-5-5 5 5 5-5" fill="none" stroke="#86dcff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="system-ui, sans-serif">
+    <rect x="41" y="293" width="558" height="82" rx="15" fill="#202b3b" stroke="#41546d" stroke-width="2"/>
+    <circle cx="72" cy="325" r="14" fill="#86dcff"/>
+    <text x="72" y="331" text-anchor="middle" fill="#11202c" font-size="16" font-weight="700">3</text>
+    <text x="100" y="326" fill="#eff6ff" font-size="25" font-weight="700">Run the build</text>
+    <text x="100" y="355" fill="#c2d4e9" font-size="19">Send verified files to isolated Docker or Kubernetes.</text>
+  </g>
+  <path d="M320 377v14m-5-5 5 5 5-5" fill="none" stroke="#86dcff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <g font-family="system-ui, sans-serif">
+    <rect x="41" y="395" width="558" height="82" rx="15" fill="#202b3b" stroke="#41546d" stroke-width="2"/>
+    <circle cx="72" cy="427" r="14" fill="#86dcff"/>
+    <text x="72" y="433" text-anchor="middle" fill="#11202c" font-size="16" font-weight="700">4</text>
+    <text x="100" y="428" fill="#eff6ff" font-size="25" font-weight="700">Report the result</text>
+    <text x="100" y="457" fill="#c2d4e9" font-size="19">Update SourceLab against the same pinned revision.</text>
+  </g>
+</svg>

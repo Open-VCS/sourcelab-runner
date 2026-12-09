@@ -39,15 +39,7 @@ back to SourceLab. No inbound port or webhook is needed for shared workers.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    accTitle: SourceLab Runner build flow
-    accDescr: Runner polls SourceLab for a job, checks out a pinned Lore revision, runs an isolated build and reports the result.
-    Forge["SourceLab · pipeline queue"] -->|"Assigns a leased job"| Runner["Runner · verifies the revision"]
-    Lore["Lore · immutable source"] -->|"Pinned checkout"| Runner
-    Runner -->|"Verified files only"| Build["Isolated Docker or Kubernetes job"]
-    Runner -->|"Reports the result"| Forge
-```
+![Runner build flow: poll SourceLab, check out the exact Lore revision, build in isolated Docker or Kubernetes, and report the result.](docs/assets/runner-build-flow.svg)
 
 The operator controls the build image, resource limits and sandbox. Repository
 YAML supplies commands, not credentials, images, host mounts or network access.
