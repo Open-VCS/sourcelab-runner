@@ -20,33 +20,34 @@ import (
 
 // Configuration is trusted operator input, separate from the build checkout.
 type Config struct {
-	Listen             string   `toml:"listen"`
-	Trigger            string   `toml:"trigger"`
-	PollSeconds        int      `toml:"poll_interval_seconds"`
-	StateDirectory     string   `toml:"state_directory"`
-	SourceLabURL       string   `toml:"sourcelab_url"`
-	LoreURL            string   `toml:"lore_url"`
-	LoreAuthURL        string   `toml:"lore_auth_url"`
-	LoreBinary         string   `toml:"lore_binary"`
-	DockerBinary       string   `toml:"docker_binary"`
-	DockerSocket       string   `toml:"docker_socket"`
-	CAFile             string   `toml:"ca_file"`
-	RepositoryID       string   `toml:"repository_id"`
-	LoreRepositoryID   string   `toml:"lore_repository_id"`
-	Branches           []string `toml:"branches"`
-	WebhookSecret      string   `toml:"webhook_secret_file"`
-	LoreToken          string   `toml:"lore_token_file"`
-	RunnerToken        string   `toml:"runner_token_file"`
-	StatusToken        string   `toml:"status_token_file"`
-	Image              string   `toml:"image"`
-	Command            []string `toml:"command"`
-	RepositoryPipeline bool     `toml:"repository_pipeline"`
-	TimeoutSeconds     int      `toml:"timeout_seconds"`
-	MemoryMiB          int      `toml:"memory_mib"`
-	WorkMiB            int      `toml:"work_mib"`
-	CPUs               int      `toml:"cpus"`
-	ArtifactMiB        int      `toml:"artifact_mib"`
-	RetainedMiB        int      `toml:"artifact_retained_mib"`
+	RepositoryPipeline bool `toml:"repository_pipeline"`
+
+	Listen           string   `toml:"listen"`
+	Trigger          string   `toml:"trigger"`
+	PollSeconds      int      `toml:"poll_interval_seconds"`
+	StateDirectory   string   `toml:"state_directory"`
+	SourceLabURL     string   `toml:"sourcelab_url"`
+	LoreURL          string   `toml:"lore_url"`
+	LoreAuthURL      string   `toml:"lore_auth_url"`
+	LoreBinary       string   `toml:"lore_binary"`
+	DockerBinary     string   `toml:"docker_binary"`
+	DockerSocket     string   `toml:"docker_socket"`
+	CAFile           string   `toml:"ca_file"`
+	RepositoryID     string   `toml:"repository_id"`
+	LoreRepositoryID string   `toml:"lore_repository_id"`
+	Branches         []string `toml:"branches"`
+	WebhookSecret    string   `toml:"webhook_secret_file"`
+	LoreToken        string   `toml:"lore_token_file"`
+	RunnerToken      string   `toml:"runner_token_file"`
+	StatusToken      string   `toml:"status_token_file"`
+	Image            string   `toml:"image"`
+	Command          []string `toml:"command"`
+	TimeoutSeconds   int      `toml:"timeout_seconds"`
+	MemoryMiB        int      `toml:"memory_mib"`
+	WorkMiB          int      `toml:"work_mib"`
+	CPUs             int      `toml:"cpus"`
+	ArtifactMiB      int      `toml:"artifact_mib"`
+	RetainedMiB      int      `toml:"artifact_retained_mib"`
 }
 
 const maxConfig = 32 << 10
