@@ -12,8 +12,9 @@ import (
 
 type sharedCheckout struct {
 	serverAssignment
-	Path  string `json:"repository_path"`
-	Token string `json:"lore_token"`
+	Path      string        `json:"repository_path"`
+	Token     string        `json:"lore_token"`
+	Variables *[]ciVariable `json:"variables"`
 }
 
 var nativePathComponent = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -53,30 +54,52 @@ func sharedCheckoutConfig(c Config, j job, a sharedCheckout) (Config, error) {
 	return c, nil
 }
 
-func (s *service) checkOutJob(ctx context.Context, j job, scratch string) (string, error) {
+func (s *service) checkOutJob(ctx context.Context, j job, scratch string) (string, []ciVariable, error) {
 	if !s.c.sharedJobs() {
-		return checkOut(ctx, s.c, j, scratch)
+		path, err := checkOut(ctx, s.c, j, scratch)
+		return path, nil, err
 	}
 	// Verify the credential filesystem before obtaining the token; neither the
 	// JSON response nor its contents ever enters the durable receipt.
 	if err := validateCredentialRoot(s.c.CheckoutCredentialDirectory); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	home, err := os.MkdirTemp(s.c.CheckoutCredentialDirectory, "checkout-")
 	if err != nil {
-		return "", errors.New("could not create native credential workspace")
+		return "", nil, errors.New("could not create native credential workspace")
 	}
 	defer os.RemoveAll(home)
 	if err := validateCredentialRoot(home); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	var a sharedCheckout
-	if err := s.callJobAPI(ctx, "checkout", j.ID, j.Lease, "", &a); err != nil {
-		return "", err
+	if err := s.callJobAPIWithVariables(ctx, "checkout", j.ID, j.Lease, "", &a, j.VariablesVersion); err != nil {
+		return "", nil, err
 	}
 	c, err := sharedCheckoutConfig(s.c, j, a)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return checkOutWithHome(ctx, c, j, scratch, home, home, a.Token)
+	variables, err := checkoutCIVariables(j, a)
+	if err != nil {
+		return "", nil, err
+	}
+	path, err := checkOutWithHome(ctx, c, j, scratch, home, home, a.Token)
+	if err != nil {
+		return "", nil, err
+	}
+	return path, variables, nil
+}
+
+func checkoutCIVariables(j job, a sharedCheckout) ([]ciVariable, error) {
+	if a.VariablesVersion != j.VariablesVersion || (a.Variables != nil) != (j.VariablesVersion == ciVariablesV1) {
+		return nil, errors.New("checkout CI variable protocol does not match the assigned lease")
+	}
+	if a.Variables == nil {
+		return nil, nil
+	}
+	if err := validateCIVariables(*a.Variables); err != nil {
+		return nil, err
+	}
+	return *a.Variables, nil
 }

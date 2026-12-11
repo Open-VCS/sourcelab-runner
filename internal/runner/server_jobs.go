@@ -11,18 +11,21 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const legacyWorkerPath = "/api/v1/ci/runner-job"
 const poolWorkerPath = "/api/v1/ci/pool-worker-job"
 
 var (
-	errNoServerJob   = errors.New("no SourceLab job ready")
-	errWorkerRevoked = errors.New("SourceLab rejected runner credential")
-	errJobLeaseLost  = errors.New("SourceLab job lease expired or changed")
+	errNoServerJob                 = errors.New("no SourceLab job ready")
+	errWorkerRevoked               = errors.New("SourceLab rejected runner credential")
+	errJobLeaseLost                = errors.New("SourceLab job lease expired or changed")
+	errVariableProtocolUnavailable = errors.New("SourceLab does not recognise the CI variable claim protocol")
 )
 
 type serverAssignment struct {
+	VariablesVersion int    `json:"variables_version"`
 	ID               string `json:"id"`
 	Lease            string `json:"lease"`
 	RepositoryID     string `json:"repository_id"`
@@ -33,11 +36,15 @@ type serverAssignment struct {
 }
 
 func (s *service) callJobAPI(ctx context.Context, action, id, lease, result string, out any) error {
+	return s.callJobAPIWithVariables(ctx, action, id, lease, result, out, 0)
+}
+
+func (s *service) callJobAPIWithVariables(ctx context.Context, action, id, lease, result string, out any, checkoutVersion int) error {
 	token, err := s.c.readRunnerToken()
 	if err != nil {
 		return errWorkerRevoked
 	}
-	fields := map[string]string{"action": action, "id": id, "lease": lease, "result": result}
+	fields := map[string]any{"action": action, "id": id, "lease": lease, "result": result}
 	if s.c.sharedJobs() && action == "claim" {
 		// The configured shared worker describes its actual compiled runtime
 		// and the only executor this worker runs. No job or operator TOML
@@ -52,13 +59,22 @@ func (s *service) callJobAPI(ctx context.Context, action, id, lease, result stri
 			}
 			executor, arch = "kubernetes", kubernetesWorkloadArch
 		}
-		fields = map[string]string{"action": action, "executor": executor, "os": "linux", "arch": arch}
+		fields = map[string]any{"action": action, "executor": executor, "os": "linux", "arch": arch}
+		if executor == "docker" && s.variablesV1 {
+			fields["variables_version"] = ciVariablesV1
+		}
 	}
 	if action == "checkout" {
 		if !s.c.sharedJobs() || !uuidID(id) || !uuidID(lease) {
 			return errJobLeaseLost
 		}
 		delete(fields, "result")
+		if checkoutVersion != 0 {
+			if checkoutVersion != ciVariablesV1 || !s.variablesV1 || s.c.kubernetesExecutor() {
+				return errors.New("leased CI variables are unavailable on this executor")
+			}
+			fields["variables_version"] = checkoutVersion
+		}
 	}
 	payload, _ := json.Marshal(fields)
 	path := legacyWorkerPath
@@ -82,13 +98,22 @@ func (s *service) callJobAPI(ctx context.Context, action, id, lease, result stri
 		return errWorkerRevoked
 	case res.StatusCode == 409:
 		return errJobLeaseLost
+	case action == "claim" && fields["variables_version"] == ciVariablesV1 &&
+		(res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusUnprocessableEntity):
+		// Old SourceLab installations reject any unknown JSON fields. Only
+		// downgrade an unassigned claim, never a negotiated checkout.
+		return errVariableProtocolUnavailable
 	case res.StatusCode == 204 && out != nil:
 		return errNoServerJob
 	case res.StatusCode == 204:
 		return nil
 	case res.StatusCode == 200 && out != nil:
-		b, err := io.ReadAll(io.LimitReader(res.Body, 4097))
-		if err != nil || len(b) > 4096 || json.Unmarshal(b, out) != nil {
+		limit := 4096
+		if action == "checkout" && checkoutVersion == ciVariablesV1 {
+			limit = maxVariableCheckoutResponse
+		}
+		b, err := io.ReadAll(io.LimitReader(res.Body, int64(limit+1)))
+		if err != nil || len(b) > limit || !utf8.Valid(b) || json.Unmarshal(b, out) != nil {
 			return errors.New("invalid job assignment")
 		}
 		return nil
@@ -100,18 +125,29 @@ func (s *service) callJobAPI(ctx context.Context, action, id, lease, result stri
 func (s *service) claim(ctx context.Context) error {
 
 	var a serverAssignment
-	if err := s.callJobAPI(ctx, "claim", "", "", "", &a); err != nil {
+	err := s.callJobAPI(ctx, "claim", "", "", "", &a)
+	if errors.Is(err, errVariableProtocolUnavailable) {
+		s.variablesV1 = false
+		if s.logger != nil {
+			s.logger.Print("SourceLab does not accept CI variable claims; using legacy jobs until Runner restarts")
+		}
+		err = s.callJobAPI(ctx, "claim", "", "", "", &a)
+	}
+	if err != nil {
 		return err
 	}
 	if !uuidID(a.ID) || !uuidID(a.Lease) || !s.validAssignmentRepository(a) ||
 		!hexID(a.Branch, 32) || !hexID(a.Revision, 64) {
 		return errors.New("job assignment does not match this runner's verified repository")
 	}
+	if a.VariablesVersion != 0 && (a.VariablesVersion != ciVariablesV1 || !s.variablesV1 || !s.c.sharedJobs() || s.c.kubernetesExecutor()) {
+		return errors.New("job assignment advertises unsupported CI variable inputs")
+	}
 	if s.c.poolJobs() && a.OutputCapability != "" {
 		return errors.New("pooled job assignment advertises unsupported managed output")
 	}
 	now := s.now().UTC()
-	j := job{ID: a.ID, Lease: a.Lease, OutputCapability: a.OutputCapability, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}
+	j := job{VariablesVersion: a.VariablesVersion, ID: a.ID, Lease: a.Lease, OutputCapability: a.OutputCapability, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}
 	if s.c.sharedJobs() {
 		j.RepositoryID, j.NativeID = a.RepositoryID, a.NativeID
 	}

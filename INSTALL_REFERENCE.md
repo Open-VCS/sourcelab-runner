@@ -208,3 +208,29 @@ root-only files and first job verification.
 To pause, `sudo systemctl stop sourcelab-runner.service`.
 To retire the worker, disable its service and revoke both tokens in
 SourceLab. Keep state, logs and artifacts until you no longer need them.
+
+### Repository CI variables
+
+Linux shared Docker workers can claim variable-bearing manual pipelines when
+the configured digest-pinned build image passes its startup probe for
+`/bin/sh`, `base64`, `mktemp` and `cat`. A worker whose probe fails can still
+claim jobs without variables. Kubernetes and Windows workers do not advertise
+this capability. Upgrade SourceLab before the Runner. If an older SourceLab
+rejects variable negotiation, the worker keeps claiming legacy jobs; restart
+it after updating SourceLab to re-enable the probe.
+
+The server applies repository visibility, branch protection and expansion
+rules before issuing the variables to the current job lease. The runner does
+not interpret shell expressions in the values. A normal variable becomes an
+environment string for the build process. A File variable contains a path to
+a private file in that disposable container's tmpfs. Its parent directory is
+private to the build identity, and neither values nor file contents go into
+runner receipts, Docker command arguments, or Docker container environment
+configuration. The runner deletes the disposable container on completion or
+cancellation, including its tmpfs.
+
+Masking replaces an exact masked value (and intact nonempty lines of multiline
+values) before any job log bytes are retained. It is not a permission boundary:
+every script running in the job can access its variables, and can deliberately
+transform or export them. Only run secret-bearing pipelines on code and
+workers you trust.

@@ -20,6 +20,7 @@ import (
 
 // Configuration is trusted operator input, separate from the build checkout.
 type Config struct {
+	jobVariables                []ciVariable      // In-memory leased inputs, never configuration or receipt data.
 	Executor                    string            `toml:"executor"`
 	Kubernetes                  *KubernetesConfig `toml:"kubernetes"`
 	CheckoutCredentialDirectory string            `toml:"checkout_credential_directory"`

@@ -31,8 +31,9 @@ type service struct {
 
 	// Tests may substitute a disposable build executor; the production
 	// listener always uses the fixed Docker policy.
-	build      func(context.Context, Config, job, string, io.Writer) error
-	kubernetes *kubernetesBackend
+	build       func(context.Context, Config, job, string, io.Writer) error
+	kubernetes  *kubernetesBackend
+	variablesV1 bool
 }
 
 func serve(ctx context.Context, c Config, logger *log.Logger) error {
@@ -85,6 +86,13 @@ func serve(ctx context.Context, c Config, logger *log.Logger) error {
 		}
 	}
 	s := &service{c: c, q: q, client: client, wake: make(chan struct{}, 1), logger: logger, now: time.Now, build: dockerBuild, kubernetes: kube}
+	if kube == nil && c.sharedJobs() {
+		err := checkDockerVariables(ctx, c)
+		s.variablesV1 = err == nil
+		if err != nil {
+			s.logger.Printf("Docker build image cannot prepare private CI variable inputs; variable jobs will not be claimed: %v", err)
+		}
+	}
 	if c.serverJobs() {
 		s.logger.Print("SourceLab runner requesting jobs over outbound HTTPS")
 		return s.work(ctx)
@@ -287,8 +295,8 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 	}
 	defer logfile.Close()
 	_, _ = fmt.Fprintf(logfile, "Delivery: %s\nBranch: %s\nRevision: %s\n", j.ID, j.Branch, j.Revision)
-	out := &boundedLog{w: logfile, n: maxLogSize}
-	checkout, err := s.checkOutJob(ctx, *j, scratch)
+	var out io.Writer = &boundedLog{w: logfile, n: maxLogSize}
+	checkout, variables, err := s.checkOutJob(ctx, *j, scratch)
 	if err != nil {
 		_, _ = fmt.Fprintln(out, err)
 		if ctx.Err() != nil {
@@ -296,7 +304,13 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 		}
 		return "failure", "SourceLab runner could not verify the exact Lore checkout", nil
 	}
+	if len(variables) > 0 {
+		mask := newMaskedLog(out, variables)
+		defer mask.Close()
+		out = mask
+	}
 	buildConfig := s.c
+	buildConfig.jobVariables = variables
 	if buildConfig.RepositoryPipeline && s.kubernetes == nil {
 		buildConfig.Command, err = repositoryPipelineCommand(checkout)
 		if err != nil {
