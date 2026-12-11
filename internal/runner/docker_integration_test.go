@@ -61,9 +61,34 @@ func TestDockerIntegrationBuild(t *testing.T) {
 	if err := checkDocker(ctx, c); err != nil {
 		t.Fatalf("Docker resource and image validation: %v", err)
 	}
+	if !checkDockerVariables(ctx, c) {
+		t.Fatal("Docker pinned image failed the exact CI input capability probe")
+	}
+	const masked = "non-public-test-fragment"
+	const fileFirstLine = "private-test-file-line"
+	c.jobVariables = []ciVariable{
+		{Key: "MASKED_FIXTURE", Kind: "variable", Value: masked, Mask: true},
+		{Key: "FILE_FIXTURE", Kind: "file", Value: fileFirstLine + "\nnext-private-line\n", Mask: true},
+	}
+	c.Command = []string{"/bin/sh", "-ec", c.Command[2] + `
+		test "$(stat -c %a "$FILE_FIXTURE")" = 600
+		test "$(stat -c %a "$(dirname "$FILE_FIXTURE")")" = 700
+		test "$(wc -l < "$FILE_FIXTURE")" = 2
+		test -n "$MASKED_FIXTURE"
+		# Separate writes exercise the stream boundary. No browser/server
+		# redaction is available in this test; the local bytes must be safe.
+		printf %s "${MASKED_FIXTURE%-fragment}"
+		sleep .05
+		printf '%s\n' -fragment
+		head -n 1 "$FILE_FIXTURE"
+	`}
 	var log bytes.Buffer
-	if err := dockerBuild(ctx, c, job{ID: "real-engine-smoke"}, checkout, &log); err != nil {
+	mask := newMaskedLog(&log, c.jobVariables)
+	if err := dockerBuild(ctx, c, job{ID: "real-engine-smoke"}, checkout, mask); err != nil {
 		t.Fatalf("Docker execution: %v\n%s", err, log.String())
+	}
+	if err := mask.Close(); err != nil || strings.Contains(log.String(), masked) || strings.Contains(log.String(), fileFirstLine) || strings.Count(log.String(), "[MASKED]") != 2 {
+		t.Fatal("Docker CI values reached the local log without correct masking")
 	}
 	if !strings.Contains(log.String(), "runner-container-log") {
 		t.Fatalf("build log absent: %q", log.String())

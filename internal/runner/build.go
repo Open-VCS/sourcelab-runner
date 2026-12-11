@@ -201,14 +201,19 @@ func dockerBuildArgs(c Config, checkout, name string) []string {
 		"--env=HOME=/tmp", "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
 		fmt.Sprintf("--tmpfs=/work:rw,exec,nosuid,nodev,size=%dm,mode=1777", c.WorkMiB),
 		"--mount=type=bind,src=" + checkout + ",dst=/source,readonly,bind-recursive=disabled"}
-	script := `cp -R /source/. /work; exec "$@"`
+	script := `exec "$@"`
 	if c.ArtifactMiB > 0 {
 		args = append(args, "--env=SOURCELAB_ARTIFACT_DIR=/artifacts",
 			fmt.Sprintf("--tmpfs=/artifacts:rw,noexec,nosuid,nodev,size=%dm,nr_inodes=%d,mode=1777", c.ArtifactMiB, maxArtifactEntries+1))
 		// The build's output is log-only. The trusted image's tar writes the
 		// separate stream, which the runner still treats as untrusted data.
-		script = `cp -R /source/. /work; result=0; "$@" >&2 || result=1; tar -C /artifacts -cf - . || exit 125; exit "$result"`
+		script = `result=0; "$@" >&2 || result=1; tar -C /artifacts -cf - . || exit 125; exit "$result"`
 	}
+	if len(c.jobVariables) > 0 {
+		args = append(args, "--interactive", "--ulimit=core=0")
+		script = dockerVariableBootstrap + script
+	}
+	script = "cp -R /source/. /work; " + script
 	args = append(args, "--workdir=/work", "--entrypoint=/bin/sh", c.Image, "-ec", script, "sourcelab-build")
 	return append(args, c.Command...)
 }
@@ -267,6 +272,12 @@ func dockerBuild(ctx context.Context, c Config, j job, checkout string, log io.W
 	name := containerName(c.StateDirectory, j.ID)
 	cmd := dockerCommand(ctx, c, dockerBuildArgs(c, checkout, name)...)
 	cmd.Stdout, cmd.Stderr = log, log
+	if len(c.jobVariables) > 0 {
+		if err := validateCIVariables(c.jobVariables); err != nil {
+			return err
+		}
+		cmd.Stdin = encodeCIVariables(c.jobVariables)
+	}
 	var file *os.File
 	var capture *artifactWriter
 	if c.ArtifactMiB > 0 {
@@ -286,6 +297,23 @@ func dockerBuild(ctx context.Context, c Config, j job, checkout string, log io.W
 		}
 	}
 	return errors.Join(err, dockerCleanup(c, name))
+}
+
+// Probe the complete bootstrap in the operator's pinned image before advertising
+// capability. Older images lacking the required utilities can still run jobs
+// that do not request variables. Probe data is synthetic, never a job secret.
+func checkDockerVariables(parent context.Context, c Config) bool {
+	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
+	defer cancel()
+	root, err := os.MkdirTemp(c.StateDirectory, "variable-probe-")
+	if err != nil {
+		return false
+	}
+	defer os.RemoveAll(root)
+	c.ArtifactMiB = 0
+	c.jobVariables = []ciVariable{{Key: "VARIABLE_PROBE", Value: "value", Kind: "variable"}, {Key: "FILE_PROBE", Value: "file value", Kind: "file"}}
+	c.Command = []string{"/bin/sh", "-ec", `test "$VARIABLE_PROBE" = value && test "$(cat "$FILE_PROBE")" = "file value"`}
+	return dockerBuild(ctx, c, job{ID: "variables-probe"}, root, io.Discard) == nil
 }
 
 //go:embed lore.version

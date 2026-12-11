@@ -180,3 +180,111 @@ func TestSharedConfigRequiresExplicitOptInWithoutReusableCheckoutCredential(t *t
 		}
 	}
 }
+
+func TestSharedCheckoutNegotiatesVariableInputsWithoutPersistingThem(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("shared Docker runner requires Linux")
+	}
+	input := []ciVariable{{Key: "PAYLOAD", Kind: "file", Value: strings.Repeat("fixture ", 900), Mask: true}}
+	claim := serverAssignment{VariablesVersion: ciVariablesV1, ID: "e6cd17c1-cbe9-459a-a29d-71da183319f6", Lease: "2dbb68b3-ac1b-4344-b0d2-bc15558e4a0f", RepositoryID: "8bb86d94-4b99-44e6-90c2-e304387f61a7", NativeID: strings.Repeat("a", 32), Branch: strings.Repeat("b", 32), Revision: strings.Repeat("c", 64)}
+	checkout := sharedCheckout{serverAssignment: claim, Path: "owner/repo", Token: strings.Repeat("t", 64), Variables: &input}
+	runnerToken := sharedRunnerTokenPrefix + strings.Repeat("r", 64)
+	key := filepath.Join(t.TempDir(), "runner-token")
+	if err := os.WriteFile(key, []byte(runnerToken), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request["variables_version"] != float64(ciVariablesV1) || r.Header.Get("Authorization") != "Bearer "+runnerToken {
+			t.Error("capability or authenticated request missing")
+			w.WriteHeader(400)
+			return
+		}
+		switch request["action"] {
+		case "claim":
+			if request["executor"] != "docker" {
+				t.Error("unsupported executor advertised as Docker")
+			}
+			_ = json.NewEncoder(w).Encode(claim)
+		case "checkout":
+			if request["id"] != checkout.ID || request["lease"] != checkout.Lease {
+				t.Error("checkout omitted current lease")
+			}
+			_ = json.NewEncoder(w).Encode(checkout)
+		default:
+			w.WriteHeader(400)
+		}
+	}))
+	defer srv.Close()
+	c := Config{Trigger: sharedJobsTrigger, SourceLabURL: srv.URL, LoreURL: "lores://authority.example", StateDirectory: filepath.Join(t.TempDir(), "state"), RunnerToken: key}
+	q, err := openQueue(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.lock.Close()
+	s := service{c: c, q: q, client: srv.Client(), now: time.Now, variablesV1: true}
+	if err := s.claim(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	j, ok := q.next(time.Now())
+	if !ok || j.VariablesVersion != ciVariablesV1 {
+		t.Fatal("negotiated job capability was not recorded")
+	}
+	var response sharedCheckout
+	if err := s.callJobAPIWithVariables(t.Context(), "checkout", j.ID, j.Lease, "", &response, j.VariablesVersion); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sharedCheckoutConfig(c, j, response); err != nil {
+		t.Fatal(err)
+	}
+	if vars, err := checkoutCIVariables(j, response); err != nil || len(vars) != 1 || vars[0].Value != input[0].Value {
+		t.Fatal("negotiated checkout variables missing")
+	}
+	for _, bad := range []sharedCheckout{
+		{serverAssignment: claim},
+		{serverAssignment: serverAssignment{VariablesVersion: 0}, Variables: &input},
+	} {
+		if _, err := checkoutCIVariables(j, bad); err == nil {
+			t.Fatal("accepted downgrade or missing payload for a variable job")
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(c.StateDirectory, j.key()+".json"))
+	if err != nil || strings.Contains(string(b), "PAYLOAD") || strings.Contains(string(b), checkout.Token) || strings.Contains(string(b), "fixture ") {
+		t.Fatal("secret material entered lease receipt")
+	}
+}
+
+func TestSharedVariableProbeDowngradesOnlyUnassignedClaimsOnOlderServer(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("shared Docker worker requires Linux")
+	}
+	key := filepath.Join(t.TempDir(), "worker")
+	if err := os.WriteFile(key, []byte(sharedRunnerTokenPrefix+strings.Repeat("s", 64)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := make(chan bool, 3)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var fields map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
+			t.Error("invalid request")
+			w.WriteHeader(400)
+			return
+		}
+		_, v1 := fields["variables_version"]
+		calls <- v1
+		if v1 {
+			w.WriteHeader(422)
+			return
+		}
+		w.WriteHeader(204)
+	}))
+	defer srv.Close()
+	s := service{c: Config{SourceLabURL: srv.URL, Trigger: sharedJobsTrigger, RunnerToken: key}, client: srv.Client(), variablesV1: true}
+	if err := s.claim(t.Context()); err != errNoServerJob || s.variablesV1 || len(calls) != 2 || !<-calls || <-calls {
+		t.Fatal("a v1-capable worker cannot safely keep claiming on a legacy server")
+	}
+	var checkout sharedCheckout
+	if err := s.callJobAPIWithVariables(t.Context(), "checkout", "e6cd17c1-cbe9-459a-a29d-71da183319f6", "2dbb68b3-ac1b-4344-b0d2-bc15558e4a0f", "", &checkout, ciVariablesV1); err == nil || len(calls) != 0 {
+		t.Fatal("a v1 checkout was downgraded")
+	}
+}
