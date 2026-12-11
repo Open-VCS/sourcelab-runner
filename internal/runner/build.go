@@ -302,18 +302,40 @@ func dockerBuild(ctx context.Context, c Config, j job, checkout string, log io.W
 // Probe the complete bootstrap in the operator's pinned image before advertising
 // capability. Older images lacking the required utilities can still run jobs
 // that do not request variables. Probe data is synthetic, never a job secret.
-func checkDockerVariables(parent context.Context, c Config) bool {
+func checkDockerVariables(parent context.Context, c Config) error {
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
 	root, err := os.MkdirTemp(c.StateDirectory, "variable-probe-")
 	if err != nil {
-		return false
+		return errors.New("could not prepare private Docker probe workspace")
 	}
 	defer os.RemoveAll(root)
+	// The real checkout exposes only its normalized 0755 source subtree to
+	// UID 65532. Match that boundary without exposing the private outer
+	// directory. Explicit chmod handles the service's restrictive umask.
+	source := filepath.Join(root, "source")
+	if os.Mkdir(source, 0o700) != nil || os.Chmod(source, 0o755) != nil {
+		return errors.New("could not prepare readable synthetic Docker probe source")
+	}
 	c.ArtifactMiB = 0
 	c.jobVariables = []ciVariable{{Key: "VARIABLE_PROBE", Value: "value", Kind: "variable"}, {Key: "FILE_PROBE", Value: "file value", Kind: "file"}}
 	c.Command = []string{"/bin/sh", "-ec", `test "$VARIABLE_PROBE" = value && test "$(cat "$FILE_PROBE")" = "file value"`}
-	return dockerBuild(ctx, c, job{ID: "variables-probe"}, root, io.Discard) == nil
+	if err := dockerBuild(ctx, c, job{ID: "variables-probe"}, source, io.Discard); err != nil {
+		// Never log raw container output or command arguments. Phase and
+		// exit status are sufficient to distinguish basic probe failures.
+		if errors.Is(err, errDockerCleanup) {
+			return errors.New("could not verify cleanup of the synthetic Docker probe container")
+		}
+		if ctx.Err() != nil {
+			return errors.New("Docker variable probe did not complete before the deadline")
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return fmt.Errorf("Docker variable probe exited with status %d", exit.ExitCode())
+		}
+		return errors.New("could not run the synthetic Docker variable probe")
+	}
+	return nil
 }
 
 //go:embed lore.version

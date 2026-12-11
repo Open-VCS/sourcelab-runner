@@ -122,3 +122,48 @@ func TestDockerVariableBootstrapPreservesLiteralValuesAndPrivateFiles(t *testing
 		t.Fatal("Docker launch arguments expose/omit private stdin transport")
 	}
 }
+
+func TestDockerVariableProbeMountsOnlyReadableSyntheticChild(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Docker shared CI variables require Linux")
+	}
+	dir := t.TempDir()
+	cli := filepath.Join(dir, "probe-fixture-docker")
+	// The previous probe mounted its 0700 workspace directly. Assert the
+	// source bind has the same permissions as a real normalized checkout
+	// while its private parent is still not the bound source.
+	const script = `#!/bin/sh
+set -eu
+shift 4
+if [ "$1" = rm ]; then exit 0; fi
+test "$1" = run
+for arg do
+  case "$arg" in
+    --mount=type=bind,src=*,dst=/source,readonly,bind-recursive=disabled)
+      source=${arg#--mount=type=bind,src=}
+      source=${source%,dst=/source,readonly,bind-recursive=disabled}
+      test "${source##*/}" = source
+      test "$(stat -c %a "$source")" = 755
+      test "$(stat -c %a "$(dirname "$source")")" = 700
+      test "$(cat | wc -l)" = 7
+      printf %s TEST_COMPLETED > "$(dirname "$(dirname "$source")")/probe-observed"
+      exit 0
+      ;;
+  esac
+done
+exit 1
+`
+	if err := os.WriteFile(cli, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{StateDirectory: dir, DockerBinary: cli}
+	if err := checkDockerVariables(t.Context(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "probe-observed")); err != nil || string(raw) != "TEST_COMPLETED" {
+		t.Fatal("synthetic probe never exercised expected mount")
+	}
+	if matches, err := filepath.Glob(filepath.Join(dir, "variable-probe-*")); err != nil || len(matches) != 0 {
+		t.Fatal("synthetic probe left its workspace behind")
+	}
+}

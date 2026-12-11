@@ -87,9 +87,10 @@ func serve(ctx context.Context, c Config, logger *log.Logger) error {
 	}
 	s := &service{c: c, q: q, client: client, wake: make(chan struct{}, 1), logger: logger, now: time.Now, build: dockerBuild, kubernetes: kube}
 	if kube == nil && c.sharedJobs() {
-		s.variablesV1 = checkDockerVariables(ctx, c)
-		if !s.variablesV1 {
-			s.logger.Print("Docker build image cannot prepare private CI variable inputs; variable jobs will not be claimed")
+		err := checkDockerVariables(ctx, c)
+		s.variablesV1 = err == nil
+		if err != nil {
+			s.logger.Printf("Docker build image cannot prepare private CI variable inputs; variable jobs will not be claimed: %v", err)
 		}
 	}
 	if c.serverJobs() {

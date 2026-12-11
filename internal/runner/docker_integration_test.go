@@ -61,8 +61,8 @@ func TestDockerIntegrationBuild(t *testing.T) {
 	if err := checkDocker(ctx, c); err != nil {
 		t.Fatalf("Docker resource and image validation: %v", err)
 	}
-	if !checkDockerVariables(ctx, c) {
-		t.Fatal("Docker pinned image failed the exact CI input capability probe")
+	if err := checkDockerVariables(ctx, c); err != nil {
+		t.Fatalf("Docker pinned image failed the exact CI input capability probe: %v", err)
 	}
 	const masked = "non-public-test-fragment"
 	const fileFirstLine = "private-test-file-line"
