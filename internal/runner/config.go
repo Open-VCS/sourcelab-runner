@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Open-VCS/sourcelab-runner/pipeline"
 	"github.com/google/uuid"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -234,7 +235,7 @@ func (c Config) validate() error {
 		if !c.serverJobs() || len(c.Command) != 0 {
 			return errors.New("repository_pipeline requires server job mode without an operator command")
 		}
-	} else if !validBuildCommand(c.Command) {
+	} else if !pipeline.ValidCommand(c.Command) {
 		return errors.New("set a valid operator build command")
 	}
 	if c.TimeoutSeconds < 15 || c.TimeoutSeconds > 7200 || c.MemoryMiB < 128 || c.MemoryMiB > 32768 ||

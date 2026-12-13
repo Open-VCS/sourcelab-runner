@@ -235,6 +235,14 @@ The [Kubernetes validation guide](KUBERNETES-EXECUTOR-VALIDATION.md) describes
 the disposable-cluster test. CI also covers DEB/RPM packaging and Windows
 state locking; native Windows and macOS job execution are not supported.
 
+### Validate pipeline definitions in Go
+
+The [`pipeline`](pipeline) package parses the same v1 and v2 YAML that
+the runner accepts. `pipeline.Parse` returns literal command arguments
+and jobs in deterministic execution order, without reading the checkout
+or running any command. Version 2 plans retain explicit dependencies and
+stage boundaries. Version 1 remains a single unnamed job.
+
 ## Test the real Docker execution path
 
 Runner CI also tests the actual Docker executor with disposable source and

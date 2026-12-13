@@ -6,11 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Open-VCS/sourcelab-runner/pipeline"
 )
 
 func TestPinnedPipelineKeepsArgumentsLiteralAndStopsOnFailure(t *testing.T) {
 	dir := t.TempDir()
-	file := filepath.Join(dir, pipelineName)
+	file := filepath.Join(dir, pipeline.Filename)
 	data := "version: 1\nsteps:\n  - [printf, '%s\\n', 'x; echo injected', '$(echo unwanted)']\n  - ['false']\n  - [echo, unexpected]\n"
 	if err := os.WriteFile(file, []byte(data), 0600); err != nil {
 		t.Fatal(err)
@@ -43,7 +45,7 @@ func TestPipelineRejectsUnsupportedYaml(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	link := filepath.Join(dir, pipelineName)
+	link := filepath.Join(dir, pipeline.Filename)
 	if err := os.Symlink("/etc/passwd", link); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +74,7 @@ jobs:
     stage: verify
     steps: [[echo, smoke]]
 `
-	if err := os.WriteFile(filepath.Join(dir, pipelineName), []byte(data), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, pipeline.Filename), []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
 	argv, err := repositoryPipelineCommand(dir)
@@ -126,7 +128,7 @@ func TestPipelineV2RejectsUnsafeOrUnschedulablePlans(t *testing.T) {
 		"alias":                prefix + "  - &job {name: lint, stage: verify, steps: [['true']]}\n  - *job\n",
 		"tag":                  prefix + lint + strings.Replace(pack, "name: pack", "name: !!str pack", 1),
 		"merge key":            prefix + lint + strings.Replace(pack, "steps:", "<<: {image: unsafe}, steps:", 1),
-		"oversized":            prefix + lint + pack + strings.Repeat(" ", pipelineMaxBytes),
+		"oversized":            prefix + lint + pack + strings.Repeat(" ", pipeline.MaxBytes),
 	}
 	for name, doc := range cases {
 		t.Run(name, func(t *testing.T) {
