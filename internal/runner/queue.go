@@ -22,6 +22,9 @@ const (
 )
 
 type job struct {
+	PipelineProtocol string    `json:"pipeline_protocol,omitempty"`
+	PipelineJob      string    `json:"pipeline_job,omitempty"`
+	PipelineDigest   string    `json:"pipeline_digest,omitempty"`
 	VariablesVersion int       `json:"variables_version,omitempty"`
 	RepositoryID     string    `json:"repository_id,omitempty"`
 	NativeID         string    `json:"native_repository_id,omitempty"`
@@ -130,7 +133,7 @@ func (q *queue) load(c Config) error {
 			f.Close()
 			if err != nil || len(b) > 4096 || json.Unmarshal(b, &j) != nil ||
 				!uuidID(j.ID) || (c.serverJobs() && !uuidID(j.Lease)) || (!c.serverJobs() && j.Lease != "") || !hexID(j.Branch, 32) || !hexID(j.Revision, 64) || name != j.key()+".json" ||
-				(!validJobRepository(c, j)) || j.VariablesVersion < 0 || j.VariablesVersion > ciVariablesV1 || (j.VariablesVersion != 0 && (!c.sharedJobs() || c.kubernetesExecutor())) || (c.poolJobs() && j.OutputCapability != "") || !validJobState(j.State) || j.Created.IsZero() || j.Updated.IsZero() || !validArtifactReceipt(j) {
+				!validJobRepository(c, j) || !validPipelineAssignment(c, j) || j.VariablesVersion < 0 || j.VariablesVersion > ciVariablesV1 || (j.VariablesVersion != 0 && (!c.sharedJobs() || c.kubernetesExecutor())) || (c.poolJobs() && j.OutputCapability != "") || !validJobState(j.State) || j.Created.IsZero() || j.Updated.IsZero() || !validArtifactReceipt(j) {
 				return errors.New("invalid runner job record")
 			}
 			if len(q.rows) >= maxRecords {

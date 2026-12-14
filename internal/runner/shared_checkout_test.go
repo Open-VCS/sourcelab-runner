@@ -288,3 +288,114 @@ func TestSharedVariableProbeDowngradesOnlyUnassignedClaimsOnOlderServer(t *testi
 		t.Fatal("a v1 checkout was downgraded")
 	}
 }
+
+func TestDAGRunnerNegotiatesAndDurablyBindsCheckout(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("shared runner checkout requires Linux")
+	}
+	secret := sharedRunnerTokenPrefix + strings.Repeat("z", 64)
+	token := filepath.Join(t.TempDir(), "worker-key")
+	if err := os.WriteFile(token, []byte(secret), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := serverAssignment{
+		ID: "e6cd17c1-cbe9-459a-a29d-71da183319f6", Lease: "2dbb68b3-ac1b-4344-b0d2-bc15558e4a0f",
+		RepositoryID: "8bb86d94-4b99-44e6-90c2-e304387f61a7", NativeID: strings.Repeat("a", 32), Branch: strings.Repeat("b", 32),
+		Revision: strings.Repeat("c", 64), PipelineProtocol: pipelineDAGV1, PipelineJob: "Compile", PipelineDigest: strings.Repeat("d", 64),
+	}
+	cases := []struct {
+		name      string
+		oldServer bool
+		change    func(*serverAssignment)
+	}{
+		{name: "exact pinned assignment"},
+		{name: "unsupported server", oldServer: true},
+		{name: "unexpected downgrade assignment", oldServer: true, change: func(v *serverAssignment) {
+			v.PipelineProtocol = pipelineDAGV1
+			v.PipelineJob = a.PipelineJob
+			v.PipelineDigest = a.PipelineDigest
+		}},
+		{name: "partial metadata", change: func(v *serverAssignment) { v.PipelineDigest = "" }},
+		{name: "unsupported protocol", change: func(v *serverAssignment) { v.PipelineProtocol = "dag-v2" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request map[string]string
+				if r.URL.Path != poolWorkerPath || r.Header.Get("Authorization") != "Bearer "+secret || json.NewDecoder(r.Body).Decode(&request) != nil || request["action"] != "claim" {
+					t.Error("unexpected worker request")
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				v := a
+				if tc.oldServer {
+					if request["pipeline_protocol"] != "" {
+						w.WriteHeader(http.StatusUnprocessableEntity)
+						return
+					}
+					v.PipelineProtocol, v.PipelineJob, v.PipelineDigest = "", "", ""
+				} else if request["pipeline_protocol"] != pipelineDAGV1 {
+					t.Error("runner did not offer named jobs")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if tc.change != nil {
+					tc.change(&v)
+				}
+				_ = json.NewEncoder(w).Encode(v)
+			}))
+			defer srv.Close()
+			c := Config{Trigger: sharedJobsTrigger, SourceLabURL: srv.URL, LoreURL: "lores://native.example.test", StateDirectory: filepath.Join(t.TempDir(), "state"), RunnerToken: token, RepositoryPipeline: true}
+			q, err := openQueue(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer q.lock.Close()
+			s := &service{c: c, q: q, client: srv.Client(), now: time.Now}
+			err = s.claim(t.Context())
+			if tc.change != nil {
+				if err == nil || len(q.rows) != 0 {
+					t.Fatal("invalid assignment admitted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := q.lock.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := openQueue(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.lock.Close()
+			j, ok := reopened.next(time.Now())
+			if !ok || j.Revision != a.Revision {
+				t.Fatal("exact pin missing after restart")
+			}
+			if tc.oldServer {
+				if !s.dagUnsupported || j.PipelineProtocol != "" || j.PipelineJob != "" || j.PipelineDigest != "" {
+					t.Fatal("legacy assignment failed to stay legacy")
+				}
+				return
+			}
+			if j.PipelineProtocol != pipelineDAGV1 || j.PipelineJob != a.PipelineJob || j.PipelineDigest != a.PipelineDigest {
+				t.Fatal("job plan missing after restart")
+			}
+			checkout := sharedCheckout{serverAssignment: a, Path: "owner/repository", Token: strings.Repeat("x", 72)}
+			if _, err := sharedCheckoutConfig(c, j, checkout); err != nil {
+				t.Fatal(err)
+			}
+			checkout.PipelineJob = "Sibling"
+			if _, err := sharedCheckoutConfig(c, j, checkout); err == nil {
+				t.Fatal("another job matched this checkout")
+			}
+			checkout.PipelineJob = a.PipelineJob
+			checkout.PipelineDigest = strings.Repeat("e", 64)
+			if _, err := sharedCheckoutConfig(c, j, checkout); err == nil {
+				t.Fatal("another pipeline digest matched this checkout")
+			}
+		})
+	}
+}

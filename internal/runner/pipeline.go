@@ -1,17 +1,71 @@
 package runner
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/Open-VCS/sourcelab-runner/pipeline"
 )
 
+var leasedPipelineJobName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,31}$`)
+
+func validPipelineAssignment(c Config, j job) bool {
+	if j.PipelineProtocol == "" {
+		return j.PipelineJob == "" && j.PipelineDigest == ""
+	}
+	return j.PipelineProtocol == pipelineDAGV1 && c.RepositoryPipeline && c.sharedJobs() && !c.kubernetesExecutor() &&
+		leasedPipelineJobName.MatchString(j.PipelineJob) && hexID(j.PipelineDigest, 64)
+}
+
+func pipelineCommandForJob(checkout string, j job) ([]string, error) {
+	if j.PipelineProtocol == "" {
+		return repositoryPipelineCommand(checkout)
+	}
+	return pinnedPipelineJobCommand(checkout, j.PipelineJob, j.PipelineDigest)
+}
+
 func repositoryPipelineCommand(checkout string) ([]string, error) {
+	raw, err := readRepositoryPipeline(checkout)
+	if err != nil {
+		return nil, err
+	}
+	return decodePipeline(raw)
+}
+
+// pinnedPipelineJobCommand accepts only one named v2 job from the verified
+// checkout definition. An older whole-run command cannot be substituted for
+// a lease whose plan is missing, mismatched, or no longer decodes.
+func pinnedPipelineJobCommand(checkout, jobName, digest string) ([]string, error) {
+	raw, err := readRepositoryPipeline(checkout)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(raw)
+	if hex.EncodeToString(sum[:]) != digest {
+		return nil, errors.New("the pinned pipeline definition does not match the leased plan")
+	}
+	plan, err := pipeline.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	if plan.Version == 2 && jobName != "" {
+		for _, job := range plan.Jobs {
+			if job.Name == jobName {
+				return pipelineBuildCommand([]pipeline.Job{job}), nil
+			}
+		}
+	}
+	return nil, errors.New("the leased job is not present in the pinned version 2 pipeline")
+}
+
+func readRepositoryPipeline(checkout string) ([]byte, error) {
 	path := filepath.Join(checkout, pipeline.Filename)
 	st, err := os.Lstat(path)
 	if err != nil || !st.Mode().IsRegular() || st.Size() > pipeline.MaxBytes {
@@ -26,7 +80,7 @@ func repositoryPipelineCommand(checkout string) ([]string, error) {
 	if err != nil || len(raw) > pipeline.MaxBytes {
 		return nil, errors.New("could not read a bounded .sourcelab-ci.yml")
 	}
-	return decodePipeline(raw)
+	return raw, nil
 }
 
 func decodePipeline(raw []byte) ([]string, error) {
