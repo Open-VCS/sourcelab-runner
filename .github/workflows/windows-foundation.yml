@@ -10,7 +10,7 @@ on:
       - "go.mod"
       - "go.sum"
   push:
-    branches: [Dev]
+    branches: [main]
     paths:
       - "internal/runner/queue*.go"
       - "internal/runner/serve*.go"

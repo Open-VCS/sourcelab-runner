@@ -3,7 +3,7 @@ name: Runner CI
 on:
   pull_request:
   push:
-    branches: [Dev]
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 

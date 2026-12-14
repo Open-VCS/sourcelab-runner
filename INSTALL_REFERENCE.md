@@ -74,7 +74,7 @@ package upgrades never move files.
 - **Native TLS:** Use the advertised `lores://` clone URL and trust its
   certificate. Do not use a loopback hostname instead of the certificate's
   real name. For a worker on a different machine, use the
-  [SourceLab TLS setup](https://github.com/Open-VCS/SourceLab/blob/Dev/Docs/DEPLOYMENT.md).
+  [SourceLab TLS setup](https://github.com/Open-VCS/SourceLab/blob/main/Docs/DEPLOYMENT.md).
 - Check host resources with `dpkg --print-architecture`, `free -h` and
   `df -h /var/lib`. CPU and memory limits below apply to each build container,
   not the host-side Lore checkout or all Docker data. Keep enough disk headroom
@@ -167,7 +167,7 @@ cat internal/runner/lore.version
 Install only the matching, unmodified [official Epic Lore
 CLI](https://github.com/EpicGames/lore/releases) for your architecture.
 If the SourceLab checkout pins the same version, its
-[archive helper](https://github.com/Open-VCS/SourceLab/blob/Dev/scripts/lore-release-archives.sh)
+[archive helper](https://github.com/Open-VCS/SourceLab/blob/main/scripts/lore-release-archives.sh)
 downloads and verifies the pinned CLI and server digests. Run the following
 **from that SourceLab checkout** with its pinned version matching the
 previous command's output. Install just the CLI on the worker; it does not
