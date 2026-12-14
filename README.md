@@ -135,7 +135,8 @@ they reject version 2 rather than silently running a different command.
   [Forge-managed logs and artifacts](MANAGED_OUTPUTS.md) are opt-in and available
   for compatible `server_jobs` deployments and opted-in repository-scoped
   Linux Docker parallel jobs without managed CI/CD variables. Kubernetes
-  artifact export and live log streaming are not supported.
+  artifact export is not supported. A separate opt-in can show a bounded
+  live text tail for a supported parallel Docker job.
 - Use `lores://` across hosts, or `lore://` with a literal loopback IP on the
   same host. Shared mode requires verified HTTPS for the forge and Lore
   authentication. See the [installation reference](INSTALL_REFERENCE.md) for
