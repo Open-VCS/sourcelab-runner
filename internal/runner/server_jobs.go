@@ -15,9 +15,12 @@ import (
 )
 
 const legacyWorkerPath = "/api/v1/ci/runner-job"
+const pipelineDAGV1 = "dag-v1"
+
 const poolWorkerPath = "/api/v1/ci/pool-worker-job"
 
 var (
+	errDAGProtocolUnavailable      = errors.New("SourceLab does not recognise the pipeline job protocol")
 	errNoServerJob                 = errors.New("no SourceLab job ready")
 	errWorkerRevoked               = errors.New("SourceLab rejected runner credential")
 	errJobLeaseLost                = errors.New("SourceLab job lease expired or changed")
@@ -25,6 +28,9 @@ var (
 )
 
 type serverAssignment struct {
+	PipelineProtocol string `json:"pipeline_protocol,omitempty"`
+	PipelineJob      string `json:"pipeline_job,omitempty"`
+	PipelineDigest   string `json:"pipeline_digest,omitempty"`
 	VariablesVersion int    `json:"variables_version"`
 	ID               string `json:"id"`
 	Lease            string `json:"lease"`
@@ -60,6 +66,9 @@ func (s *service) callJobAPIWithVariables(ctx context.Context, action, id, lease
 			executor, arch = "kubernetes", kubernetesWorkloadArch
 		}
 		fields = map[string]any{"action": action, "executor": executor, "os": "linux", "arch": arch}
+		if s.canClaimPipelineJobs() {
+			fields["pipeline_protocol"] = pipelineDAGV1
+		}
 		if executor == "docker" && s.variablesV1 {
 			fields["variables_version"] = ciVariablesV1
 		}
@@ -98,6 +107,9 @@ func (s *service) callJobAPIWithVariables(ctx context.Context, action, id, lease
 		return errWorkerRevoked
 	case res.StatusCode == 409:
 		return errJobLeaseLost
+	case action == "claim" && fields["pipeline_protocol"] == pipelineDAGV1 &&
+		(res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusUnprocessableEntity):
+		return errDAGProtocolUnavailable
 	case action == "claim" && fields["variables_version"] == ciVariablesV1 &&
 		(res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusUnprocessableEntity):
 		// Old SourceLab installations reject any unknown JSON fields. Only
@@ -122,10 +134,18 @@ func (s *service) callJobAPIWithVariables(ctx context.Context, action, id, lease
 	}
 }
 
+func (s *service) canClaimPipelineJobs() bool {
+	return s.c.sharedJobs() && s.c.RepositoryPipeline && !s.c.kubernetesExecutor() && !s.dagUnsupported
+}
+
 func (s *service) claim(ctx context.Context) error {
 
 	var a serverAssignment
 	err := s.callJobAPI(ctx, "claim", "", "", "", &a)
+	if errors.Is(err, errDAGProtocolUnavailable) {
+		s.dagUnsupported = true
+		err = s.callJobAPI(ctx, "claim", "", "", "", &a)
+	}
 	if errors.Is(err, errVariableProtocolUnavailable) {
 		s.variablesV1 = false
 		if s.logger != nil {
@@ -147,9 +167,12 @@ func (s *service) claim(ctx context.Context) error {
 		return errors.New("pooled job assignment advertises unsupported managed output")
 	}
 	now := s.now().UTC()
-	j := job{VariablesVersion: a.VariablesVersion, ID: a.ID, Lease: a.Lease, OutputCapability: a.OutputCapability, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}
+	j := job{PipelineProtocol: a.PipelineProtocol, PipelineJob: a.PipelineJob, PipelineDigest: a.PipelineDigest, VariablesVersion: a.VariablesVersion, ID: a.ID, Lease: a.Lease, OutputCapability: a.OutputCapability, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}
 	if s.c.sharedJobs() {
 		j.RepositoryID, j.NativeID = a.RepositoryID, a.NativeID
+	}
+	if !validPipelineAssignment(s.c, j) || (a.PipelineProtocol != "" && !s.canClaimPipelineJobs()) {
+		return errors.New("invalid or unnegotiated pipeline job assignment")
 	}
 	return s.q.enqueueJob(j, now)
 }

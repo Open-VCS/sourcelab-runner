@@ -31,9 +31,10 @@ type service struct {
 
 	// Tests may substitute a disposable build executor; the production
 	// listener always uses the fixed Docker policy.
-	build       func(context.Context, Config, job, string, io.Writer) error
-	kubernetes  *kubernetesBackend
-	variablesV1 bool
+	build          func(context.Context, Config, job, string, io.Writer) error
+	kubernetes     *kubernetesBackend
+	variablesV1    bool
+	dagUnsupported bool
 }
 
 func serve(ctx context.Context, c Config, logger *log.Logger) error {
@@ -311,8 +312,11 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 	}
 	buildConfig := s.c
 	buildConfig.jobVariables = variables
+	if j.PipelineProtocol != "" && !validPipelineAssignment(s.c, *j) {
+		return "failure", "SourceLab runner rejected unsupported pipeline job mode", nil
+	}
 	if buildConfig.RepositoryPipeline && s.kubernetes == nil {
-		buildConfig.Command, err = repositoryPipelineCommand(checkout)
+		buildConfig.Command, err = pipelineCommandForJob(checkout, *j)
 		if err != nil {
 			_, _ = fmt.Fprintln(out, err)
 			return "failure", "SourceLab runner rejected the pinned .sourcelab-ci.yml; see its local log", nil

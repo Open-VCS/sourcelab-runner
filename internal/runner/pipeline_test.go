@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,6 +136,58 @@ func TestPipelineV2RejectsUnsafeOrUnschedulablePlans(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if argv, err := decodePipeline([]byte(doc)); err == nil || argv != nil {
 				t.Fatalf("unsafe pipeline accepted: %v, %v", argv, err)
+			}
+		})
+	}
+}
+
+func TestPinnedPipelineJobCommand(t *testing.T) {
+	const v2 = `version: 2
+stages: [test]
+jobs:
+  - name: sibling
+    stage: test
+    steps: [['false']]
+  - name: selected
+    stage: test
+    steps: [[printf, '%s\n', 'literal: $(echo unwanted)']]
+`
+	const v1 = "version: 1\nsteps: [['false']]"
+	digest := func(input string) string {
+		sum := sha256.Sum256([]byte(input))
+		return hex.EncodeToString(sum[:])
+	}
+	for _, tc := range []struct {
+		name, file, job, digest string
+		want                    bool
+	}{
+		{"exact named job", v2, "selected", digest(v2), true},
+		{"missing job", v2, "missing", digest(v2), false},
+		{"different case", v2, "Selected", digest(v2), false},
+		{"no fallback", v2, "", digest(v2), false},
+		{"changed bytes", v2 + "\n", "selected", digest(v2), false},
+		{"no hash", v2, "selected", "", false},
+		{"legacy does not accept job leases", v1, "selected", digest(v1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, pipeline.Filename), []byte(tc.file), 0600); err != nil {
+				t.Fatal(err)
+			}
+			argv, err := pinnedPipelineJobCommand(dir, tc.job, tc.digest)
+			if !tc.want {
+				if err == nil || argv != nil {
+					t.Fatal("expected lease rejected before building a command")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput()
+			const want = "Pipeline stage test\nPipeline job selected\nPipeline step 1/1\nliteral: $(echo unwanted)\n"
+			if err != nil || string(out) != want {
+				t.Fatalf("exit=%v, output=%q", err, out)
 			}
 		})
 	}
