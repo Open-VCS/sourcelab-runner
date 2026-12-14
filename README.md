@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Open-VCS/SourceLab/Dev/apps/web/static/branding/sourcelab.svg" width="104" height="104" alt="SourceLab logo">
+  <img src="https://raw.githubusercontent.com/Open-VCS/SourceLab/main/apps/web/static/branding/sourcelab.svg" width="104" height="104" alt="SourceLab logo">
 </p>
 
 <h1 align="center">SourceLab Runner</h1>
@@ -7,7 +7,7 @@
 <p align="center"><strong>Open-source CI workers for SourceLab and Lore.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Open-VCS/sourcelab-runner/actions/workflows/ci.yml"><img src="https://github.com/Open-VCS/sourcelab-runner/actions/workflows/ci.yml/badge.svg?branch=Dev" alt="Runner Dev branch CI"></a>
+  <a href="https://github.com/Open-VCS/sourcelab-runner/actions/workflows/ci.yml"><img src="https://github.com/Open-VCS/sourcelab-runner/actions/workflows/ci.yml/badge.svg?branch=main" alt="Runner main branch CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="GPLv3 licence"></a>
   <a href="https://github.com/Open-VCS/sourcelab-runner/releases"><img src="https://img.shields.io/badge/download-Linux_packages-2496ED" alt="Linux package releases"></a>
 </p>
@@ -224,7 +224,7 @@ See [optional forge-managed job outputs](MANAGED_OUTPUTS.md) for opt-in uploads 
 ## Contribute
 
 Open an [issue](https://github.com/Open-VCS/sourcelab-runner/issues) for a bug or
-proposal, or send a focused pull request against `Dev`. To build and test locally, use the Go version in [`go.mod`](go.mod):
+proposal, or send a focused pull request against `main`. To build and test locally, use the Go version in [`go.mod`](go.mod):
 
 ```sh
 go build ./cmd/sourcelab-runner
