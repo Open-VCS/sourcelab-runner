@@ -20,11 +20,12 @@ const pipelineDAGV1 = "dag-v1"
 const poolWorkerPath = "/api/v1/ci/pool-worker-job"
 
 var (
-	errDAGProtocolUnavailable      = errors.New("SourceLab does not recognise the pipeline job protocol")
-	errNoServerJob                 = errors.New("no SourceLab job ready")
-	errWorkerRevoked               = errors.New("SourceLab rejected runner credential")
-	errJobLeaseLost                = errors.New("SourceLab job lease expired or changed")
-	errVariableProtocolUnavailable = errors.New("SourceLab does not recognise the CI variable claim protocol")
+	errDAGOutputProtocolUnavailable = errors.New("SourceLab does not recognise the pipeline output protocol")
+	errDAGProtocolUnavailable       = errors.New("SourceLab does not recognise the pipeline job protocol")
+	errNoServerJob                  = errors.New("no SourceLab job ready")
+	errWorkerRevoked                = errors.New("SourceLab rejected runner credential")
+	errJobLeaseLost                 = errors.New("SourceLab job lease expired or changed")
+	errVariableProtocolUnavailable  = errors.New("SourceLab does not recognise the CI variable claim protocol")
 )
 
 type serverAssignment struct {
@@ -68,6 +69,9 @@ func (s *service) callJobAPIWithVariables(ctx context.Context, action, id, lease
 		fields = map[string]any{"action": action, "executor": executor, "os": "linux", "arch": arch}
 		if s.canClaimPipelineJobs() {
 			fields["pipeline_protocol"] = pipelineDAGV1
+			if s.canClaimDAGManagedOutput() {
+				fields["pipeline_output"] = dagOutputCapability
+			}
 		}
 		if executor == "docker" && s.variablesV1 {
 			fields["variables_version"] = ciVariablesV1
@@ -107,6 +111,8 @@ func (s *service) callJobAPIWithVariables(ctx context.Context, action, id, lease
 		return errWorkerRevoked
 	case res.StatusCode == 409:
 		return errJobLeaseLost
+	case action == "claim" && fields["pipeline_output"] == dagOutputCapability && (res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusUnprocessableEntity):
+		return errDAGOutputProtocolUnavailable
 	case action == "claim" && fields["pipeline_protocol"] == pipelineDAGV1 &&
 		(res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusUnprocessableEntity):
 		return errDAGProtocolUnavailable
@@ -138,10 +144,18 @@ func (s *service) canClaimPipelineJobs() bool {
 	return s.c.sharedJobs() && s.c.RepositoryPipeline && !s.c.kubernetesExecutor() && !s.dagUnsupported
 }
 
+func (s *service) canClaimDAGManagedOutput() bool {
+	return s.canClaimPipelineJobs() && !s.dagOutputUnsupported && (s.c.PublishLogs || s.c.PublishArtifacts)
+}
+
 func (s *service) claim(ctx context.Context) error {
 
 	var a serverAssignment
 	err := s.callJobAPI(ctx, "claim", "", "", "", &a)
+	if errors.Is(err, errDAGOutputProtocolUnavailable) {
+		s.dagOutputUnsupported = true
+		err = s.callJobAPI(ctx, "claim", "", "", "", &a)
+	}
 	if errors.Is(err, errDAGProtocolUnavailable) {
 		s.dagUnsupported = true
 		err = s.callJobAPI(ctx, "claim", "", "", "", &a)
@@ -163,13 +177,14 @@ func (s *service) claim(ctx context.Context) error {
 	if a.VariablesVersion != 0 && (a.VariablesVersion != ciVariablesV1 || !s.variablesV1 || !s.c.sharedJobs() || s.c.kubernetesExecutor()) {
 		return errors.New("job assignment advertises unsupported CI variable inputs")
 	}
-	if s.c.poolJobs() && a.OutputCapability != "" {
-		return errors.New("pooled job assignment advertises unsupported managed output")
-	}
+
 	now := s.now().UTC()
 	j := job{PipelineProtocol: a.PipelineProtocol, PipelineJob: a.PipelineJob, PipelineDigest: a.PipelineDigest, VariablesVersion: a.VariablesVersion, ID: a.ID, Lease: a.Lease, OutputCapability: a.OutputCapability, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}
 	if s.c.sharedJobs() {
 		j.RepositoryID, j.NativeID = a.RepositoryID, a.NativeID
+	}
+	if s.c.poolJobs() && a.OutputCapability != "" && (!s.canClaimDAGManagedOutput() || !validDAGManagedOutput(s.c, j)) {
+		return errors.New("pooled job assignment advertises unsupported managed output")
 	}
 	if !validPipelineAssignment(s.c, j) || (a.PipelineProtocol != "" && !s.canClaimPipelineJobs()) {
 		return errors.New("invalid or unnegotiated pipeline job assignment")
@@ -209,7 +224,7 @@ func (s *service) executeLeased(parent context.Context, j *job) (string, string,
 		}
 	}()
 	state, msg, err := s.execute(ctx, j)
-	if err == nil && ctx.Err() == nil && !s.c.poolJobs() && j.OutputCapability == managedOutputCapability {
+	if err == nil && ctx.Err() == nil && (!s.c.poolJobs() && j.OutputCapability == managedOutputCapability || validDAGManagedOutput(s.c, *j)) {
 		if outputErr := s.publishJobOutputs(ctx, j); outputErr != nil {
 			s.logger.Printf("runner delivery %s: optional managed output was not published; local copies were retained", j.ID)
 		}

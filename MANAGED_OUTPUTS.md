@@ -8,7 +8,13 @@ publish_logs = true
 publish_artifacts = true
 ```
 
-Both default to false and only work in `server_jobs` mode.
+Both default to false. They work in `server_jobs` mode, or with a
+compatible SourceLab server and a repository-scoped Linux Docker runner
+configured with `trigger = "server_shared_jobs"` and
+`repository_pipeline = true` for explicitly parallel version 2 pipelines.
+Parallel jobs with managed CI/CD variables cannot publish output. Check
+**View jobs** on the Pipelines page after each job finishes; these settings
+do not enable live log streaming or pass artifacts to later jobs.
 `publish_artifacts` also requires local artifact collection (`artifact_mib`
 and `artifact_retained_mib`; see the README). The runner sends the last 64 KiB of a
 log and at most 4 MiB of the normalized artifact archive, only to the assigned

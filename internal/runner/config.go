@@ -242,8 +242,8 @@ func (c Config) validate() error {
 		c.WorkMiB < 64 || c.WorkMiB > c.MemoryMiB || c.CPUs < 1 || c.CPUs > 32 {
 		return errors.New("invalid runner timeout, CPU, memory, or workdir limit")
 	}
-	if (c.PublishLogs || c.PublishArtifacts) && c.Trigger != serverJobsTrigger {
-		return errors.New("managed output requires server_jobs")
+	if (c.PublishLogs || c.PublishArtifacts) && c.Trigger != serverJobsTrigger && !(c.sharedJobs() && c.RepositoryPipeline && !c.kubernetesExecutor()) {
+		return errors.New("managed output requires server_jobs or shared Docker repository pipelines")
 	}
 	if c.PublishArtifacts && c.ArtifactMiB == 0 {
 		return errors.New("publish_artifacts requires local artifact retention")

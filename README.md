@@ -117,11 +117,14 @@ contain at most 32 ASCII letters, digits, underscores or hyphens. Limits are
 8 stages, 16 jobs, 16 steps per job, 32 steps total, and the same 32 KiB file
 limit and literal argument handling as version 1.
 
-This runs serially in **one isolated container**, with a shared workspace,
+By default this runs serially in **one isolated container**, with a shared workspace,
 the existing build timeout, and one aggregate revision check. The first
 failed step prevents any further job from starting; stage and job boundaries
-appear in the build log. There are no separate job leases, parallel
-execution, cross-runner scheduling or per-job permissions in this version.
+appear in the build log. With a compatible SourceLab server, repository
+administrators can explicitly select **Run jobs in parallel**. Registered
+repository-scoped Linux Docker runners then take separate job leases and use
+fresh pinned checkouts; they do not share workspace files. Pipeline
+configuration format and serial behavior are unchanged.
 Keep version 1 YAML for revisions still assigned to older runner binaries;
 they reject version 2 rather than silently running a different command.
 
@@ -130,8 +133,9 @@ they reject version 2 rather than silently running a different command.
 - SourceLab displays the result for the exact revision, not the moving branch.
   The runner keeps bounded logs and receipts in its private state directory.
   [Forge-managed logs and artifacts](MANAGED_OUTPUTS.md) are opt-in and available
-  only in compatible `server_jobs` deployments. Kubernetes artifact export and
-  live log streaming are not supported.
+  for compatible `server_jobs` deployments and opted-in repository-scoped
+  Linux Docker parallel jobs without managed CI/CD variables. Kubernetes
+  artifact export and live log streaming are not supported.
 - Use `lores://` across hosts, or `lore://` with a literal loopback IP on the
   same host. Shared mode requires verified HTTPS for the forge and Lore
   authentication. See the [installation reference](INSTALL_REFERENCE.md) for

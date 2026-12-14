@@ -162,6 +162,11 @@ func TestSharedConfigRequiresExplicitOptInWithoutReusableCheckoutCredential(t *t
 	if err := c.validate(); err != nil {
 		t.Fatalf("valid shared config rejected: %v", err)
 	}
+	enabled := c
+	enabled.PublishLogs = true
+	if err := enabled.validate(); err != nil {
+		t.Fatalf("safe opt-in shared Docker output rejected: %v", err)
+	}
 	for _, edit := range []func(*Config){
 		func(c *Config) { c.LoreToken = "/etc/reusable" },
 		func(c *Config) { c.RepositoryID = repository },
@@ -170,7 +175,7 @@ func TestSharedConfigRequiresExplicitOptInWithoutReusableCheckoutCredential(t *t
 		func(c *Config) { c.LoreAuthURL = "http://127.0.0.1:8080" },
 		func(c *Config) { c.CheckoutCredentialDirectory = "" },
 		func(c *Config) { c.CheckoutCredentialDirectory = "/run/example/../credentials" },
-		func(c *Config) { c.PublishLogs = true },
+		func(c *Config) { c.PublishLogs = true; c.RepositoryPipeline = false; c.Command = []string{"operator"} },
 		func(c *Config) { c.Command = []string{"operator", "command"} },
 	} {
 		wrong := c
