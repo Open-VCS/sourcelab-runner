@@ -31,10 +31,11 @@ type service struct {
 
 	// Tests may substitute a disposable build executor; the production
 	// listener always uses the fixed Docker policy.
-	build          func(context.Context, Config, job, string, io.Writer) error
-	kubernetes     *kubernetesBackend
-	variablesV1    bool
-	dagUnsupported bool
+	build                func(context.Context, Config, job, string, io.Writer) error
+	kubernetes           *kubernetesBackend
+	variablesV1          bool
+	dagUnsupported       bool
+	dagOutputUnsupported bool
 }
 
 func serve(ctx context.Context, c Config, logger *log.Logger) error {

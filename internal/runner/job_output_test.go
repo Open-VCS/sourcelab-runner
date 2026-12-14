@@ -88,3 +88,45 @@ func TestManagedOutputRejectsNonregularInputsAndOversizeArtifact(t *testing.T) {
 		t.Fatal("symlink accepted")
 	}
 }
+
+func TestNamedPipelineManagedOutputUsesOnlyNegotiatedLease(t *testing.T) {
+	c, _ := fixture(t)
+	c.Trigger, c.RepositoryPipeline, c.PublishLogs = sharedJobsTrigger, true, true
+	token := sharedRunnerTokenPrefix + strings.Repeat("z", 64)
+	c.RunnerToken = filepath.Join(t.TempDir(), "runner-token")
+	if err := os.WriteFile(c.RunnerToken, []byte(token), 0600); err != nil {
+		t.Fatal(err)
+	}
+	j := job{ID: "e6cd17c1-cbe9-459a-a29d-71da183319f6", Lease: "2dbb68b3-ac1b-4344-b0d2-bc15558e4a0f",
+		PipelineProtocol: pipelineDAGV1, PipelineJob: "Lint", PipelineDigest: strings.Repeat("a", 64), OutputCapability: dagOutputCapability}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "PUT" || r.URL.Path != poolWorkerPath+"/"+j.ID+"/output/log" ||
+			r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("X-SourceLab-CI-Lease") != j.Lease {
+			t.Error("output used an invalid worker path or lease")
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if body, err := io.ReadAll(r.Body); err != nil || string(body) != "isolated job log" {
+			t.Error("output bytes were not delivered intact")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	c.SourceLabURL = srv.URL
+	s := &service{c: c, client: srv.Client()}
+	if err := s.uploadJobOutput(t.Context(), &j, "log", []byte("isolated job log")); err != nil {
+		t.Fatal(err)
+	}
+	stale := j
+	stale.OutputCapability = ""
+	if err := s.uploadJobOutput(t.Context(), &stale, "log", []byte("unnegotiated")); err == nil {
+		t.Fatal("unnegotiated job could upload")
+	}
+	vars := []ciVariable{{Key: "SECRET", Kind: "variable", Value: "fixture-value"}}
+	j.VariablesVersion = ciVariablesV1
+	if _, err := checkoutCIVariables(j, sharedCheckout{serverAssignment: serverAssignment{VariablesVersion: ciVariablesV1}, Variables: &vars}); err == nil {
+		t.Fatal("negotiated output accepted injected variables")
+	}
+}

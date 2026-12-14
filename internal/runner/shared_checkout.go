@@ -33,7 +33,7 @@ func sharedNativeOrigin(raw string) bool {
 func sharedCheckoutConfig(c Config, j job, a sharedCheckout) (Config, error) {
 	if !c.sharedJobs() || !validJobRepository(c, j) ||
 		a.ID != j.ID || a.Lease != j.Lease || a.RepositoryID != j.RepositoryID ||
-		a.NativeID != j.NativeID || a.Branch != j.Branch || a.Revision != j.Revision || a.OutputCapability != "" ||
+		a.NativeID != j.NativeID || a.Branch != j.Branch || a.Revision != j.Revision || a.OutputCapability != j.OutputCapability || (a.OutputCapability != "" && !validDAGManagedOutput(c, j)) ||
 		a.PipelineProtocol != j.PipelineProtocol || a.PipelineJob != j.PipelineJob || a.PipelineDigest != j.PipelineDigest ||
 		!sharedNativeOrigin(c.LoreURL) || !origin(c.authURL(), "https", false) {
 		return Config{}, errors.New("checkout does not match the assigned job pin")
@@ -98,6 +98,9 @@ func checkoutCIVariables(j job, a sharedCheckout) ([]ciVariable, error) {
 	}
 	if a.Variables == nil {
 		return nil, nil
+	}
+	if j.OutputCapability == dagOutputCapability && len(*a.Variables) > 0 {
+		return nil, errors.New("managed output cannot be paired with injected variables")
 	}
 	if err := validateCIVariables(*a.Variables); err != nil {
 		return nil, err

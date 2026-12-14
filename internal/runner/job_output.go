@@ -14,6 +14,8 @@ import (
 	"strings"
 )
 
+const dagOutputCapability = "dag-attachments-v1"
+
 const managedOutputCapability = "attachments-v1"
 const managedLogLimit = 64 << 10
 const managedArtifactLimit = 4 << 20
@@ -79,14 +81,18 @@ func (s *service) publishJobOutputs(ctx context.Context, j *job) error {
 }
 
 func (s *service) uploadJobOutput(ctx context.Context, j *job, kind string, raw []byte) error {
+	path := legacyWorkerPath
 	if s.c.poolJobs() {
-		return errors.New("pooled jobs do not support managed output")
+		if !validDAGManagedOutput(s.c, *j) {
+			return errors.New("this pooled job does not support managed output")
+		}
+		path = poolWorkerPath
 	}
 	token, err := s.c.readRunnerToken()
 	if err != nil {
 		return errWorkerRevoked
 	}
-	url := strings.TrimRight(s.c.SourceLabURL, "/") + legacyWorkerPath + "/" + j.ID + "/output/" + kind
+	url := strings.TrimRight(s.c.SourceLabURL, "/") + path + "/" + j.ID + "/output/" + kind
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, bytes.NewReader(raw))
 	if err != nil {
 		return err
@@ -103,4 +109,9 @@ func (s *service) uploadJobOutput(ctx context.Context, j *job, kind string, raw 
 		return fmt.Errorf("job output API HTTP %d", response.StatusCode)
 	}
 	return nil
+}
+
+func validDAGManagedOutput(c Config, j job) bool {
+	return c.sharedJobs() && c.RepositoryPipeline && !c.kubernetesExecutor() && (c.PublishLogs || c.PublishArtifacts) &&
+		j.PipelineProtocol == pipelineDAGV1 && j.OutputCapability == dagOutputCapability
 }
