@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const dagOutputCapability = "dag-attachments-v1"
@@ -21,34 +23,53 @@ const managedLogLimit = 64 << 10
 const managedArtifactLimit = 4 << 20
 
 func readManagedOutput(path string, limit int64, tail bool) ([]byte, error) {
+	content, _, err := snapshotManagedOutput(path, limit, tail)
+	return content, err
+}
+
+// snapshotManagedOutput captures the current file length before reading. A
+// running build may append while a snapshot is being sent; those bytes belong
+// to a later snapshot, not to the previously captured position.
+func snapshotManagedOutput(path string, limit int64, tail bool) ([]byte, int64, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
-		return nil, errors.New("managed output must be a private regular file")
+		return nil, 0, errors.New("managed output must be a private regular file")
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer f.Close()
+	current, err := f.Stat()
+	if err != nil || !os.SameFile(info, current) || !current.Mode().IsRegular() || current.Mode().Perm() != 0o600 {
+		return nil, 0, errors.New("managed output changed while opening")
+	}
+	size := current.Size()
+	content, err := readManagedOutputWindow(f, size, limit, tail)
+	return content, size, err
+}
+
+func readManagedOutputWindow(file io.ReaderAt, size, limit int64, tail bool) ([]byte, error) {
 	var prefix []byte
-	if info.Size() > limit {
+	length := size
+	if size > limit {
 		if !tail {
 			return nil, errors.New("managed output exceeds the forge limit")
 		}
 		prefix = []byte("[Earlier output omitted; the complete retained log is on the runner]\n")
-		limit -= int64(len(prefix))
-		if _, err = f.Seek(-limit, io.SeekEnd); err != nil {
-			return nil, err
+		length = limit - int64(len(prefix))
+		if length < 1 {
+			return nil, errors.New("managed log limit leaves no room for output")
 		}
 	}
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || int64(len(b)) > limit {
+	content, err := io.ReadAll(io.NewSectionReader(file, size-length, length))
+	if err != nil || int64(len(content)) != length {
 		return nil, errors.New("could not read bounded managed output")
 	}
-	return append(prefix, b...), nil
+	return append(prefix, content...), nil
 }
 
 func (s *service) publishJobOutputs(ctx context.Context, j *job) error {
@@ -81,6 +102,12 @@ func (s *service) publishJobOutputs(ctx context.Context, j *job) error {
 }
 
 func (s *service) uploadJobOutput(ctx context.Context, j *job, kind string, raw []byte) error {
+	return s.sendJobOutput(ctx, j, kind, raw, 0)
+}
+
+var errLiveOutputUnsupported = errors.New("SourceLab does not support this live job output")
+
+func (s *service) sendJobOutput(ctx context.Context, j *job, kind string, raw []byte, offset int64) error {
 	path := legacyWorkerPath
 	if s.c.poolJobs() {
 		if !validDAGManagedOutput(s.c, *j) {
@@ -100,11 +127,17 @@ func (s *service) uploadJobOutput(ctx context.Context, j *job, kind string, raw 
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-SourceLab-CI-Lease", j.Lease)
 	req.Header.Set("Content-Type", "application/octet-stream")
+	if offset > 0 {
+		req.Header.Set("X-SourceLab-CI-Log-Offset", strconv.FormatInt(offset, 10))
+	}
 	response, err := s.client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer response.Body.Close()
+	if kind == "live-log" && (response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusMethodNotAllowed || response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden || response.StatusCode == http.StatusConflict) {
+		return errLiveOutputUnsupported
+	}
 	if response.StatusCode != http.StatusNoContent {
 		return fmt.Errorf("job output API HTTP %d", response.StatusCode)
 	}
@@ -114,4 +147,34 @@ func (s *service) uploadJobOutput(ctx context.Context, j *job, kind string, raw 
 func validDAGManagedOutput(c Config, j job) bool {
 	return c.sharedJobs() && c.RepositoryPipeline && !c.kubernetesExecutor() && (c.PublishLogs || c.PublishArtifacts) &&
 		j.PipelineProtocol == pipelineDAGV1 && j.OutputCapability == dagOutputCapability
+}
+
+func (s *service) publishLiveJobLog(ctx context.Context, j job, interval time.Duration) {
+	if !s.c.PublishLiveLogs || !validDAGManagedOutput(s.c, j) {
+		return
+	}
+	path := filepath.Join(s.q.dir, j.key()+".log")
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	var last int64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			raw, pos, err := snapshotManagedOutput(path, managedLogLimit, true)
+			if err != nil || pos <= last || len(raw) == 0 {
+				continue
+			}
+			attempt, cancel := context.WithTimeout(ctx, interval)
+			err = s.sendJobOutput(attempt, &j, "live-log", raw, pos)
+			cancel()
+			if errors.Is(err, errLiveOutputUnsupported) {
+				return
+			}
+			if err == nil {
+				last = pos
+			}
+		}
+	}
 }

@@ -52,6 +52,7 @@ type Config struct {
 	WorkMiB          int      `toml:"work_mib"`
 	CPUs             int      `toml:"cpus"`
 	PublishLogs      bool     `toml:"publish_logs"`
+	PublishLiveLogs  bool     `toml:"publish_live_logs"`
 	PublishArtifacts bool     `toml:"publish_artifacts"`
 	ArtifactMiB      int      `toml:"artifact_mib"`
 	RetainedMiB      int      `toml:"artifact_retained_mib"`
@@ -244,6 +245,9 @@ func (c Config) validate() error {
 	}
 	if (c.PublishLogs || c.PublishArtifacts) && c.Trigger != serverJobsTrigger && !(c.sharedJobs() && c.RepositoryPipeline && !c.kubernetesExecutor()) {
 		return errors.New("managed output requires server_jobs or shared Docker repository pipelines")
+	}
+	if c.PublishLiveLogs && (!c.PublishLogs || !c.sharedJobs() || !c.RepositoryPipeline || c.kubernetesExecutor()) {
+		return errors.New("publish_live_logs requires publish_logs and shared Docker repository pipeline mode")
 	}
 	if c.PublishArtifacts && c.ArtifactMiB == 0 {
 		return errors.New("publish_artifacts requires local artifact retention")

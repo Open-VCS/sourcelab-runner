@@ -326,7 +326,21 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 	if s.kubernetes != nil {
 		err = s.buildKubernetes(ctx, *j, checkout, scratch, out)
 	} else {
-		err = s.build(ctx, buildConfig, *j, checkout, out)
+		if len(variables) == 0 && s.c.PublishLiveLogs && validDAGManagedOutput(s.c, *j) {
+			// The checkout is already verified and its separate credential
+			// directory has been destroyed. Publish only during execution.
+			liveCtx, stopLive := context.WithCancel(ctx)
+			liveDone := make(chan struct{})
+			go func(jobCopy job) {
+				defer close(liveDone)
+				s.publishLiveJobLog(liveCtx, jobCopy, 5*time.Second)
+			}(*j)
+			err = s.build(ctx, buildConfig, *j, checkout, out)
+			stopLive()
+			<-liveDone
+		} else {
+			err = s.build(ctx, buildConfig, *j, checkout, out)
+		}
 	}
 	if errors.Is(err, kubernetesexecutor.ErrCleanupUnverified) {
 		return "", "", err
