@@ -18,15 +18,29 @@ var leasedPipelineJobName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,31}$`)
 
 func validPipelineAssignment(c Config, j job) bool {
 	if j.PipelineProtocol == "" {
-		return j.PipelineJob == "" && j.PipelineDigest == ""
+		return j.PipelineJob == "" && j.PipelineDigest == "" && j.CacheKeyDigest == ""
 	}
-	return j.PipelineProtocol == pipelineDAGV1 && c.RepositoryPipeline && c.sharedJobs() && !c.kubernetesExecutor() &&
-		leasedPipelineJobName.MatchString(j.PipelineJob) && hexID(j.PipelineDigest, 64)
+	if !c.RepositoryPipeline || !c.sharedJobs() || c.kubernetesExecutor() ||
+		!leasedPipelineJobName.MatchString(j.PipelineJob) || !hexID(j.PipelineDigest, 64) {
+		return false
+	}
+	switch j.PipelineProtocol {
+	case pipelineDAGV1:
+		return j.CacheKeyDigest == ""
+	case pipeline.CacheProtocol:
+		return c.PipelineCache && c.ArtifactMiB == 0 && j.VariablesVersion == 0 && j.OutputCapability == "" &&
+			(j.CacheKeyDigest == "" || hexID(j.CacheKeyDigest, 64))
+	default:
+		return false
+	}
 }
 
 func pipelineCommandForJob(checkout string, j job) ([]string, error) {
 	if j.PipelineProtocol == "" {
 		return repositoryPipelineCommand(checkout)
+	}
+	if j.PipelineProtocol == pipeline.CacheProtocol {
+		return pinnedPipelineCacheCommand(checkout, j)
 	}
 	return pinnedPipelineJobCommand(checkout, j.PipelineJob, j.PipelineDigest)
 }
@@ -43,15 +57,7 @@ func repositoryPipelineCommand(checkout string) ([]string, error) {
 // checkout definition. An older whole-run command cannot be substituted for
 // a lease whose plan is missing, mismatched, or no longer decodes.
 func pinnedPipelineJobCommand(checkout, jobName, digest string) ([]string, error) {
-	raw, err := readRepositoryPipeline(checkout)
-	if err != nil {
-		return nil, err
-	}
-	sum := sha256.Sum256(raw)
-	if hex.EncodeToString(sum[:]) != digest {
-		return nil, errors.New("the pinned pipeline definition does not match the leased plan")
-	}
-	plan, err := pipeline.Parse(raw)
+	plan, err := readPinnedPipeline(checkout, digest)
 	if err != nil {
 		return nil, err
 	}
@@ -63,6 +69,33 @@ func pinnedPipelineJobCommand(checkout, jobName, digest string) ([]string, error
 		}
 	}
 	return nil, errors.New("the leased job is not present in the pinned version 2 pipeline")
+}
+
+func readPinnedPipeline(checkout, digest string) (pipeline.Plan, error) {
+	raw, err := readRepositoryPipeline(checkout)
+	if err != nil {
+		return pipeline.Plan{}, err
+	}
+	sum := sha256.Sum256(raw)
+	if hex.EncodeToString(sum[:]) != digest {
+		return pipeline.Plan{}, errors.New("the pinned pipeline definition does not match the leased plan")
+	}
+	return pipeline.Parse(raw)
+}
+
+func pinnedPipelineCacheCommand(checkout string, leased job) ([]string, error) {
+	plan, err := readPinnedPipeline(checkout, leased.PipelineDigest)
+	if err != nil {
+		return nil, err
+	}
+	if plan.Version == pipeline.CachePlanVersion {
+		for _, job := range plan.Jobs {
+			if job.Name == leased.PipelineJob && pipeline.CacheKeyDigest(job.CacheKey) == leased.CacheKeyDigest {
+				return pipelineBuildCommand([]pipeline.Job{job}), nil
+			}
+		}
+	}
+	return nil, errors.New("the cache-enabled job does not match its pinned version 3 lease")
 }
 
 func readRepositoryPipeline(checkout string) ([]byte, error) {
@@ -87,6 +120,9 @@ func decodePipeline(raw []byte) ([]string, error) {
 	plan, err := pipeline.Parse(raw)
 	if err != nil {
 		return nil, err
+	}
+	if plan.Version == pipeline.CachePlanVersion {
+		return nil, errors.New("cache-enabled plans require an exact named-job lease")
 	}
 	return pipelineBuildCommand(plan.Jobs), nil
 }

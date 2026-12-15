@@ -323,6 +323,13 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 			return "failure", "SourceLab runner rejected the pinned .sourcelab-ci.yml; see its local log", nil
 		}
 	}
+	if j.CacheKeyDigest != "" {
+		importPath, cacheErr := s.loadPipelineCache(ctx, *j, scratch)
+		if cacheErr != nil {
+			_, _ = fmt.Fprintln(out, "Runner: pipeline cache unavailable; using an empty cache")
+		}
+		buildConfig.jobCache = &pipelineCacheWorkload{input: importPath}
+	}
 	if s.kubernetes != nil {
 		err = s.buildKubernetes(ctx, *j, checkout, scratch, out)
 	} else {
@@ -373,6 +380,17 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 	if err != nil {
 		_, _ = fmt.Fprintln(out, "Runner: isolated build exited unsuccessfully")
 		return "failure", "SourceLab runner build failed; see its local log", nil
+	}
+	if buildConfig.jobCache != nil {
+		if captured, captureErr := os.Open(filepath.Join(scratch, pipelineCacheCapture)); captureErr == nil {
+			if cacheErr := s.savePipelineCache(ctx, *j, captured); cacheErr != nil {
+				_, _ = fmt.Fprintln(out, "Runner: optional pipeline cache was not saved")
+			}
+			_ = captured.Close()
+		}
+		if ctx.Err() != nil {
+			return "cancelled", "SourceLab runner timed out or stopped while saving the pipeline cache", nil
+		}
 	}
 	return "success", "SourceLab runner build passed", nil
 }

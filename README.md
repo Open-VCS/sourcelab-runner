@@ -269,3 +269,15 @@ checks the execution path only, not Lore checkout or forge queue integration.
 SourceLab Runner is open-source software under the [GNU General Public License,
 version 3](LICENSE). The official Lore CLI is distributed under its own license;
 see the bundled Lore license and third-party notices.
+
+### Repository pipeline cache
+
+Set `pipeline_cache = true` together with `repository_pipeline = true`
+on a repository-scoped shared Linux Docker runner without managed output.
+A SourceLab version 3 named pipeline can set a literal `cache_key` per job.
+The job receives a fresh checkout and can store up to a 1 MiB cache archive
+from `SOURCELAB_CACHE_DIR`. Verified cache input is read-only host data copied
+into a bounded container tmpfs, not a writable host mount. Cache transport is
+bound to the job lease and never offers managed variables or uploaded logs and
+artifacts on those attempts. Older servers continue to use their ordinary
+supported pipeline modes.

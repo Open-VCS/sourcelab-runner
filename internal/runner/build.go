@@ -209,6 +209,14 @@ func dockerBuildArgs(c Config, checkout, name string) []string {
 		// separate stream, which the runner still treats as untrusted data.
 		script = `result=0; "$@" >&2 || result=1; tar -C /artifacts -cf - . || exit 125; exit "$result"`
 	}
+	if c.jobCache != nil {
+		args = append(args, "--env=SOURCELAB_CACHE_DIR=/cache",
+			fmt.Sprintf("--tmpfs=/cache:rw,noexec,nosuid,nodev,size=4m,nr_inodes=%d,mode=1777", maxArtifactEntries+1))
+		if c.jobCache.input != "" {
+			args = append(args, "--mount=type=bind,src="+c.jobCache.input+",dst=/cache-seed,readonly,bind-recursive=disabled")
+		}
+		script = cacheWorkloadScript(c.jobCache.input != "")
+	}
 	if len(c.jobVariables) > 0 {
 		args = append(args, "--interactive", "--ulimit=core=0")
 		script = dockerVariableBootstrap + script
@@ -269,6 +277,9 @@ func dockerCleanup(c Config, name string) error {
 }
 
 func dockerBuild(ctx context.Context, c Config, j job, checkout string, log io.Writer) error {
+	if c.jobCache != nil && (c.ArtifactMiB > 0 || len(c.jobVariables) > 0) {
+		return errors.New("cache cannot share the Docker output stream or be combined with managed variables")
+	}
 	name := containerName(c.StateDirectory, j.ID)
 	cmd := dockerCommand(ctx, c, dockerBuildArgs(c, checkout, name)...)
 	cmd.Stdout, cmd.Stderr = log, log
@@ -289,7 +300,23 @@ func dockerBuild(ctx context.Context, c Config, j job, checkout string, log io.W
 		capture = &artifactWriter{file: file, left: artifactLimit(c)}
 		cmd.Stdout = capture
 	}
+	var cacheFile *os.File
+	var cacheWriter *artifactWriter
+	if c.jobCache != nil {
+		var err error
+		cacheFile, err = os.OpenFile(filepath.Join(filepath.Dir(checkout), pipelineCacheCapture), os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		cacheWriter = &artifactWriter{file: cacheFile, left: maxPipelineCacheArchive}
+		cmd.Stdout = cacheWriter
+	}
 	err := cmd.Run()
+	if cacheFile != nil {
+		if closeErr := cacheFile.Close(); closeErr != nil || cacheWriter.exceeded || cacheWriter.failed {
+			_ = os.Remove(cacheFile.Name())
+		}
+	}
 	if file != nil {
 		var exit *exec.ExitError
 		if closeErr := file.Close(); closeErr != nil || capture.exceeded || capture.failed || errors.As(err, &exit) && exit.ExitCode() == 125 {

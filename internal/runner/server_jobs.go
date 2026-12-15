@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Open-VCS/sourcelab-runner/pipeline"
 )
 
 const legacyWorkerPath = "/api/v1/ci/runner-job"
@@ -31,6 +33,7 @@ var (
 type serverAssignment struct {
 	PipelineProtocol string `json:"pipeline_protocol,omitempty"`
 	PipelineJob      string `json:"pipeline_job,omitempty"`
+	CacheKeyDigest   string `json:"cache_key_digest,omitempty"`
 	PipelineDigest   string `json:"pipeline_digest,omitempty"`
 	VariablesVersion int    `json:"variables_version"`
 	ID               string `json:"id"`
@@ -101,6 +104,14 @@ func (s *service) callJobAPIWithVariables(ctx context.Context, action, id, lease
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
+	if action == "claim" && s.c.PipelineCache && s.canClaimPipelineJobs() {
+		digest, ok := cacheBuildImageDigest(s.c.Image)
+		if !ok {
+			return errPipelineCacheUnavailable
+		}
+		req.Header.Set(pipeline.CacheClaimHeader, "1")
+		req.Header.Set(pipeline.CacheImageHeader, digest)
+	}
 	res, err := s.client.Do(req)
 	if err != nil {
 		return errors.New("SourceLab job request failed")
@@ -179,7 +190,7 @@ func (s *service) claim(ctx context.Context) error {
 	}
 
 	now := s.now().UTC()
-	j := job{PipelineProtocol: a.PipelineProtocol, PipelineJob: a.PipelineJob, PipelineDigest: a.PipelineDigest, VariablesVersion: a.VariablesVersion, ID: a.ID, Lease: a.Lease, OutputCapability: a.OutputCapability, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}
+	j := job{PipelineProtocol: a.PipelineProtocol, PipelineJob: a.PipelineJob, PipelineDigest: a.PipelineDigest, CacheKeyDigest: a.CacheKeyDigest, VariablesVersion: a.VariablesVersion, ID: a.ID, Lease: a.Lease, OutputCapability: a.OutputCapability, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}
 	if s.c.sharedJobs() {
 		j.RepositoryID, j.NativeID = a.RepositoryID, a.NativeID
 	}

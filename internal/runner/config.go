@@ -21,11 +21,13 @@ import (
 
 // Configuration is trusted operator input, separate from the build checkout.
 type Config struct {
-	jobVariables                []ciVariable      // In-memory leased inputs, never configuration or receipt data.
-	Executor                    string            `toml:"executor"`
-	Kubernetes                  *KubernetesConfig `toml:"kubernetes"`
-	CheckoutCredentialDirectory string            `toml:"checkout_credential_directory"`
-	RepositoryPipeline          bool              `toml:"repository_pipeline"`
+	jobCache                    *pipelineCacheWorkload // Per-attempt input, never persisted or read from TOML.
+	jobVariables                []ciVariable           // In-memory leased inputs, never configuration or receipt data.
+	Executor                    string                 `toml:"executor"`
+	Kubernetes                  *KubernetesConfig      `toml:"kubernetes"`
+	CheckoutCredentialDirectory string                 `toml:"checkout_credential_directory"`
+	PipelineCache               bool                   `toml:"pipeline_cache"`
+	RepositoryPipeline          bool                   `toml:"repository_pipeline"`
 
 	Listen           string   `toml:"listen"`
 	Trigger          string   `toml:"trigger"`
@@ -242,6 +244,10 @@ func (c Config) validate() error {
 	if c.TimeoutSeconds < 15 || c.TimeoutSeconds > 7200 || c.MemoryMiB < 128 || c.MemoryMiB > 32768 ||
 		c.WorkMiB < 64 || c.WorkMiB > c.MemoryMiB || c.CPUs < 1 || c.CPUs > 32 {
 		return errors.New("invalid runner timeout, CPU, memory, or workdir limit")
+	}
+	if c.PipelineCache && (!c.sharedJobs() || !c.RepositoryPipeline || c.kubernetesExecutor() ||
+		c.ArtifactMiB != 0 || c.PublishLogs || c.PublishLiveLogs || c.PublishArtifacts) {
+		return errors.New("pipeline_cache requires shared Linux Docker repository pipelines without managed output")
 	}
 	if (c.PublishLogs || c.PublishArtifacts) && c.Trigger != serverJobsTrigger && !(c.sharedJobs() && c.RepositoryPipeline && !c.kubernetesExecutor()) {
 		return errors.New("managed output requires server_jobs or shared Docker repository pipelines")
