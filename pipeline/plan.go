@@ -28,10 +28,20 @@ type Plan struct {
 
 // Job holds one job's explicit dependencies and literal command argument vectors.
 type Job struct {
-	Name  string
-	Stage string
-	Needs []string
-	Steps [][]string
+	RequiresApproval bool
+	Name             string
+	Stage            string
+	Needs            []string
+	Steps            [][]string
+}
+
+func (p Plan) RequiresApproval() bool {
+	for _, job := range p.Jobs {
+		if job.RequiresApproval {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidCommand reports whether argv is a nonempty bounded literal command.
@@ -182,7 +192,7 @@ func pipelinePlan(stagesNode, jobsNode *yaml.Node) ([]Job, error) {
 	byStage := make([][]string, len(stages))
 	stepCount := 0
 	for _, node := range jobsNode.Content {
-		fields, ok := pipelineMapping(node, "name", "stage", "needs", "steps")
+		fields, ok := pipelineMapping(node, "name", "stage", "needs", "steps", "requires_approval")
 		if !ok || !isPipelineNode(fields["name"], yaml.ScalarNode, "!!str") || !isPipelineNode(fields["stage"], yaml.ScalarNode, "!!str") {
 			return nil, errPipelineJobs
 		}
@@ -203,7 +213,11 @@ func pipelinePlan(stagesNode, jobsNode *yaml.Node) ([]Job, error) {
 				return nil, errPipelineNeeds
 			}
 		}
-		jobs[name] = Job{Name: name, Stage: stage, Needs: needs, Steps: steps}
+		approval := fields["requires_approval"]
+		if approval != nil && (!isPipelineNode(approval, yaml.ScalarNode, "!!bool") || approval.Value != "true") {
+			return nil, errPipelineJobs
+		}
+		jobs[name] = Job{Name: name, Stage: stage, Needs: needs, Steps: steps, RequiresApproval: approval != nil}
 		byStage[index] = append(byStage[index], name)
 	}
 

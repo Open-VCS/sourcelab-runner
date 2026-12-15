@@ -18,17 +18,37 @@ var leasedPipelineJobName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,31}$`)
 
 func validPipelineAssignment(c Config, j job) bool {
 	if j.PipelineProtocol == "" {
-		return j.PipelineJob == "" && j.PipelineDigest == ""
+		return j.PipelineJob == "" && j.PipelineDigest == "" && j.PipelineApproval == ""
 	}
-	return j.PipelineProtocol == pipelineDAGV1 && c.RepositoryPipeline && c.sharedJobs() && !c.kubernetesExecutor() &&
-		leasedPipelineJobName.MatchString(j.PipelineJob) && hexID(j.PipelineDigest, 64)
+	if !c.RepositoryPipeline || !c.sharedJobs() || c.kubernetesExecutor() ||
+		!leasedPipelineJobName.MatchString(j.PipelineJob) || !hexID(j.PipelineDigest, 64) {
+		return false
+	}
+	switch j.PipelineProtocol {
+	case pipelineDAGV1:
+		return j.PipelineApproval == ""
+	case pipeline.DAGApprovalProtocol:
+		return j.OutputCapability == "" && j.VariablesVersion == 0 &&
+			(j.PipelineApproval == "" || uuidID(j.PipelineApproval))
+	default:
+		return false
+	}
 }
 
 func pipelineCommandForJob(checkout string, j job) ([]string, error) {
-	if j.PipelineProtocol == "" {
-		return repositoryPipelineCommand(checkout)
+	switch j.PipelineProtocol {
+	case "":
+		if j.PipelineApproval == "" {
+			return repositoryPipelineCommand(checkout)
+		}
+	case pipelineDAGV1:
+		if j.PipelineApproval == "" {
+			return pinnedPipelineJobCommand(checkout, j.PipelineJob, j.PipelineDigest)
+		}
+	case pipeline.DAGApprovalProtocol:
+		return pinnedPipelineJobWithApproval(checkout, j.PipelineJob, j.PipelineDigest, j.PipelineApproval)
 	}
-	return pinnedPipelineJobCommand(checkout, j.PipelineJob, j.PipelineDigest)
+	return nil, errors.New("unsupported pipeline approval protocol")
 }
 
 func repositoryPipelineCommand(checkout string) ([]string, error) {
@@ -43,6 +63,10 @@ func repositoryPipelineCommand(checkout string) ([]string, error) {
 // checkout definition. An older whole-run command cannot be substituted for
 // a lease whose plan is missing, mismatched, or no longer decodes.
 func pinnedPipelineJobCommand(checkout, jobName, digest string) ([]string, error) {
+	return pinnedPipelineJobWithApproval(checkout, jobName, digest, "")
+}
+
+func pinnedPipelineJobWithApproval(checkout, jobName, digest, approval string) ([]string, error) {
 	raw, err := readRepositoryPipeline(checkout)
 	if err != nil {
 		return nil, err
@@ -58,6 +82,9 @@ func pinnedPipelineJobCommand(checkout, jobName, digest string) ([]string, error
 	if plan.Version == 2 && jobName != "" {
 		for _, job := range plan.Jobs {
 			if job.Name == jobName {
+				if job.RequiresApproval && !uuidID(approval) || !job.RequiresApproval && approval != "" {
+					return nil, errors.New("leased job does not match its required deployment approval")
+				}
 				return pipelineBuildCommand([]pipeline.Job{job}), nil
 			}
 		}
@@ -87,6 +114,9 @@ func decodePipeline(raw []byte) ([]string, error) {
 	plan, err := pipeline.Parse(raw)
 	if err != nil {
 		return nil, err
+	}
+	if plan.RequiresApproval() {
+		return nil, errors.New("approval-gated pipelines require independently leased jobs")
 	}
 	return pipelineBuildCommand(plan.Jobs), nil
 }
