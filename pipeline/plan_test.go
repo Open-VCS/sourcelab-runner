@@ -47,3 +47,14 @@ jobs:
 		t.Fatalf("invalid definition returned a usable plan %#v (%v)", result, err)
 	}
 }
+
+func TestCacheAndDeploymentApprovalRequireSeparatePlanVersions(t *testing.T) {
+	for _, raw := range []string{
+		"version: 2\nstages: [deploy]\njobs: [{name: Ship, stage: deploy, requires_approval: true, cache_key: build, steps: [[echo, ready]]}]\n",
+		"version: 3\nstages: [deploy]\njobs: [{name: Ship, stage: deploy, requires_approval: true, cache_key: build, steps: [[echo, ready]]}]\n",
+	} {
+		if _, err := pipeline.Parse([]byte(raw)); err == nil {
+			t.Fatal("pipeline version accepted both cache and deployment approval")
+		}
+	}
+}

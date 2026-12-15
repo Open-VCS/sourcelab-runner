@@ -47,11 +47,21 @@ type Plan struct {
 
 // Job holds one job's explicit dependencies and literal command argument vectors.
 type Job struct {
-	Name     string
-	Stage    string
-	Needs    []string
-	Steps    [][]string
-	CacheKey string
+	CacheKey         string
+	RequiresApproval bool
+	Name             string
+	Stage            string
+	Needs            []string
+	Steps            [][]string
+}
+
+func (p Plan) RequiresApproval() bool {
+	for _, job := range p.Jobs {
+		if job.RequiresApproval {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidCommand reports whether argv is a nonempty bounded literal command.
@@ -214,6 +224,8 @@ func pipelinePlan(stagesNode, jobsNode *yaml.Node, cacheEnabled bool) ([]Job, er
 	allowed := []string{"name", "stage", "needs", "steps"}
 	if cacheEnabled {
 		allowed = append(allowed, "cache_key")
+	} else {
+		allowed = append(allowed, "requires_approval")
 	}
 	for _, node := range jobsNode.Content {
 		fields, ok := pipelineMapping(node, allowed...)
@@ -237,6 +249,10 @@ func pipelinePlan(stagesNode, jobsNode *yaml.Node, cacheEnabled bool) ([]Job, er
 				return nil, errPipelineNeeds
 			}
 		}
+		approval := fields["requires_approval"]
+		if approval != nil && (!isPipelineNode(approval, yaml.ScalarNode, "!!bool") || approval.Value != "true") {
+			return nil, errPipelineJobs
+		}
 		key := ""
 		if cache := fields["cache_key"]; cache != nil {
 			if !isPipelineNode(cache, yaml.ScalarNode, "!!str") || !cacheKey.MatchString(cache.Value) {
@@ -244,7 +260,7 @@ func pipelinePlan(stagesNode, jobsNode *yaml.Node, cacheEnabled bool) ([]Job, er
 			}
 			key = cache.Value
 		}
-		jobs[name] = Job{Name: name, Stage: stage, Needs: needs, Steps: steps, CacheKey: key}
+		jobs[name] = Job{Name: name, Stage: stage, Needs: needs, Steps: steps, CacheKey: key, RequiresApproval: approval != nil}
 		byStage[index] = append(byStage[index], name)
 	}
 

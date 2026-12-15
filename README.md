@@ -128,6 +128,14 @@ configuration format and serial behavior are unchanged.
 Keep version 1 YAML for revisions still assigned to older runner binaries;
 they reject version 2 rather than silently running a different command.
 
+The approval-aware protocol is negotiated only by compatible repository
+pipeline workers. A gated version 2 job must carry the same approval receipt
+at assignment and checkout and still match the exact pinned YAML. A legacy
+server can continue using the earlier protocol but cannot dispatch a gated job.
+Approval-aware jobs do not receive managed CI/CD variables, log upload or
+artifact upload capability. SourceLab must also support deployment approvals;
+upgrading the Runner alone does not make a deployment approval control available.
+
 ## Logs, failures, and updates
 
 - SourceLab displays the result for the exact revision, not the moving branch.

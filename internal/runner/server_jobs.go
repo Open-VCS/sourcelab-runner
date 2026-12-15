@@ -35,6 +35,7 @@ type serverAssignment struct {
 	PipelineJob      string `json:"pipeline_job,omitempty"`
 	CacheKeyDigest   string `json:"cache_key_digest,omitempty"`
 	PipelineDigest   string `json:"pipeline_digest,omitempty"`
+	PipelineApproval string `json:"pipeline_approval,omitempty"`
 	VariablesVersion int    `json:"variables_version"`
 	ID               string `json:"id"`
 	Lease            string `json:"lease"`
@@ -104,6 +105,9 @@ func (s *service) callJobAPIWithVariables(ctx context.Context, action, id, lease
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
+	if s.canClaimPipelineJobs() {
+		req.Header.Set(pipeline.DAGApprovalHeader, pipeline.DAGApprovalHeaderValue)
+	}
 	if action == "claim" && s.c.PipelineCache && s.canClaimPipelineJobs() {
 		digest, ok := cacheBuildImageDigest(s.c.Image)
 		if !ok {
@@ -190,7 +194,7 @@ func (s *service) claim(ctx context.Context) error {
 	}
 
 	now := s.now().UTC()
-	j := job{PipelineProtocol: a.PipelineProtocol, PipelineJob: a.PipelineJob, PipelineDigest: a.PipelineDigest, CacheKeyDigest: a.CacheKeyDigest, VariablesVersion: a.VariablesVersion, ID: a.ID, Lease: a.Lease, OutputCapability: a.OutputCapability, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}
+	j := job{PipelineProtocol: a.PipelineProtocol, PipelineJob: a.PipelineJob, PipelineDigest: a.PipelineDigest, PipelineApproval: a.PipelineApproval, CacheKeyDigest: a.CacheKeyDigest, VariablesVersion: a.VariablesVersion, ID: a.ID, Lease: a.Lease, OutputCapability: a.OutputCapability, Branch: a.Branch, Revision: a.Revision, State: "queued", Created: now, Updated: now}
 	if s.c.sharedJobs() {
 		j.RepositoryID, j.NativeID = a.RepositoryID, a.NativeID
 	}

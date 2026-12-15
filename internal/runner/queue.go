@@ -26,6 +26,7 @@ type job struct {
 	PipelineJob      string    `json:"pipeline_job,omitempty"`
 	CacheKeyDigest   string    `json:"cache_key_digest,omitempty"`
 	PipelineDigest   string    `json:"pipeline_digest,omitempty"`
+	PipelineApproval string    `json:"pipeline_approval,omitempty"`
 	VariablesVersion int       `json:"variables_version,omitempty"`
 	RepositoryID     string    `json:"repository_id,omitempty"`
 	NativeID         string    `json:"native_repository_id,omitempty"`

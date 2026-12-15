@@ -192,3 +192,32 @@ jobs:
 		})
 	}
 }
+
+func TestApprovalGatedPipelineNeverFallsBack(t *testing.T) {
+	const definition = "version: 2\nstages: [deploy]\njobs:\n  - name: selected\n    stage: deploy\n    requires_approval: true\n    steps: [[echo, ready]]\n"
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, pipeline.Filename), []byte(definition), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"false", "TRUE", "\"true\"", "&value true", "!!bool true"} {
+		if _, err := pipeline.Parse([]byte(strings.Replace(definition, "approval: true", "approval: "+value, 1))); err == nil {
+			t.Fatalf("ambiguous approval option accepted: %s", value)
+		}
+	}
+	sum := sha256.Sum256([]byte(definition))
+	item := job{PipelineJob: "selected", PipelineDigest: hex.EncodeToString(sum[:])}
+	for _, protocol := range []string{"", pipelineDAGV1, pipeline.DAGApprovalProtocol} {
+		item.PipelineProtocol = protocol
+		if _, err := pipelineCommandForJob(dir, item); err == nil {
+			t.Fatalf("no approval permitted execution through %q", protocol)
+		}
+	}
+	item.PipelineApproval = "3ca8e4a3-956c-44b1-92b0-97703fe007cf"
+	if cmd, err := pipelineCommandForJob(dir, item); err != nil || len(cmd) == 0 {
+		t.Fatalf("exact approved job was not resolved: %v", err)
+	}
+	item.PipelineProtocol = pipelineDAGV1
+	if _, err := pipelineCommandForJob(dir, item); err == nil {
+		t.Fatal("gated proof was accepted after protocol downgrade")
+	}
+}

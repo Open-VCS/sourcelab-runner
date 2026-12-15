@@ -44,6 +44,17 @@ func TestCacheLeaseBindsPinnedJobAndDoesNotRunSerially(t *testing.T) {
 			t.Fatal("cache pipeline could run through a serial, wrong job or unpinned mode")
 		}
 	}
+	mixed := lease
+	mixed.PipelineApproval = "3ca8e4a3-956c-44b1-92b0-97703fe007cf"
+	for _, protocol := range []string{pipeline.CacheProtocol, pipeline.DAGApprovalProtocol} {
+		mixed.PipelineProtocol = protocol
+		if validPipelineAssignment(c, mixed) {
+			t.Fatalf("accepted mixed lease in %s", protocol)
+		}
+		if cmd, err := pipelineCommandForJob(root, mixed); err == nil || len(cmd) != 0 {
+			t.Fatalf("could select a command for mixed lease in %s", protocol)
+		}
+	}
 	c.PipelineCache = false
 	if validPipelineAssignment(c, lease) {
 		t.Fatal("runner without cache opt-in accepted cache protocol")
