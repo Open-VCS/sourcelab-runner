@@ -4,14 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/Open-VCS/sourcelab-runner/pipeline"
@@ -73,13 +70,9 @@ const (
 var pinnedImage = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)?@sha256:[0-9a-f]{64}$|^sha256:[0-9a-f]{64}$`)
 
 func LoadConfig(path string) (Config, error) {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxConfig {
-		return Config{}, errors.New("runner config must be a regular TOML file no larger than 32 KiB")
-	}
-	b, err := os.ReadFile(path)
+	b, err := readConfigInput(path)
 	if err != nil {
-		return Config{}, errors.New("cannot read runner config")
+		return Config{}, err
 	}
 	c := Config{Listen: "127.0.0.1:9088", PollSeconds: 60, TimeoutSeconds: 900, MemoryMiB: 2048, WorkMiB: 1024, CPUs: 2, RetainedMiB: 512}
 	if err := toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c); err != nil {
@@ -270,18 +263,9 @@ func (c Config) validate() error {
 }
 
 func readSecret(path string, maximum int) (string, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	b, err := readSecretInput(path, maximum)
 	if err != nil {
-		return "", errors.New("cannot read runner secret")
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || info.Size() > int64(maximum+2) {
-		return "", errors.New("secret must be a private regular file")
-	}
-	b, err := io.ReadAll(io.LimitReader(f, int64(maximum+3)))
-	if err != nil || len(b) > maximum+2 {
-		return "", errors.New("cannot read bounded runner secret")
+		return "", err
 	}
 	value := strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r")
 	if len(value) < 32 || len(value) > maximum || strings.ContainsAny(value, "\x00\r\n") {
