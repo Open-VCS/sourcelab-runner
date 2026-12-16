@@ -3,6 +3,7 @@ name: Windows runner foundation
 on:
   pull_request:
     paths:
+      - "internal/runner/lore.version"
       - "internal/runner/queue*.go"
       - "internal/runner/serve*.go"
       - "cmd/sourcelab-runner/**"
@@ -12,6 +13,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "internal/runner/lore.version"
       - "internal/runner/queue*.go"
       - "internal/runner/serve*.go"
       - "cmd/sourcelab-runner/**"
@@ -28,19 +30,77 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Test native Windows state-lock semantics
         run: go test -count=1 -v -run '^TestWindowsQueueLock' ./internal/runner
-      - name: Verify Windows does not ship a Linux worker executable
-        shell: bash
+      - name: Verify the native Windows Runner executable
+        shell: pwsh
         run: |
-          set -euo pipefail
-          if output="$(go build ./cmd/sourcelab-runner 2>&1)"; then
-            echo 'Windows CLI must remain unavailable until a native executor ships'
-            exit 1
-          fi
-          printf '%s\n' "$output"
-          [[ "$output" == *'undefined: runner.Serve'* ]]
+          $binary = Join-Path $env:RUNNER_TEMP 'sourcelab-runner.exe'
+          go build -trimpath -o $binary ./cmd/sourcelab-runner
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $binary -h
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify pinned Windows Lore can restore exact binary revisions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content -Raw internal/runner/lore.version).Trim()
+          if ($version -ne '0.15.0') {
+            throw 'Update the official Windows Lore archive SHA-256 when changing the pinned version.'
+          }
+          $root = Join-Path $env:RUNNER_TEMP 'Lore native fixture'
+          $zip = Join-Path $root 'lore.zip'
+          $bin = Join-Path $root 'bin'
+          $repo = Join-Path $root 'repo with spaces'
+          New-Item -ItemType Directory -Path $root, $repo | Out-Null
+          try {
+            $asset = "lore-v$version-x86_64-pc-windows-msvc.zip"
+            Invoke-WebRequest "https://github.com/EpicGames/lore/releases/download/v$version/$asset" -OutFile $zip -TimeoutSec 90
+            $expected = 'c5cf10c6927a88aa39bb61c7cf280dc0daf30549d60bc46dc4e8305bc71a9442'
+            if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne $expected) {
+              throw 'Official Windows Lore archive digest did not match.'
+            }
+            Expand-Archive -LiteralPath $zip -DestinationPath $bin
+            $lore = Join-Path $bin 'lore.exe'
+            function Invoke-Lore([string[]] $Arguments) {
+              # Match the Runner’s short-lived CLI mode: writes must not launch a background GC.
+              & $lore --no-gc @Arguments
+              if ($LASTEXITCODE -ne 0) { throw "Lore failed: $Arguments ($LASTEXITCODE)" }
+            }
+            $actual = Invoke-Lore @('--version')
+            if ($actual -notmatch ('^lore ' + [regex]::Escape($version) + '\+\d+$')) {
+              throw "Unexpected official binary version: $actual"
+            }
+            Set-Location $repo
+            Invoke-Lore @('--offline', 'repository', 'create', 'windows-runner-fixture')
+            $fixture = Join-Path $repo 'binary fixture.bin'
+            [IO.File]::WriteAllBytes($fixture, [byte[]] @(0, 1, 255, 16, 0, 7, 11))
+            Invoke-Lore @('--offline', 'stage', 'binary fixture.bin')
+            Invoke-Lore @('--offline', 'commit', 'Record binary fixture')
+            [IO.File]::WriteAllBytes($fixture, [byte[]] @(12, 0, 3, 201, 8))
+            Invoke-Lore @('--offline', 'stage', 'binary fixture.bin')
+            Invoke-Lore @('--offline', 'commit', 'Advance binary fixture')
+            $hashes = @(
+              'eb489b3452d90cf2d688431960885e8d0ca9325313f3fa70135a689124f2866d',
+              '64530cc76aff78063faa7ab4c56737fafb04dad3517b07391cee1732663a49b4'
+            )
+            for ($i = 0; $i -lt $hashes.Count; $i++) {
+              $revision = $i + 1
+              Invoke-Lore @('--offline', 'sync', "@$revision")
+              if ((Get-FileHash -Algorithm SHA256 $fixture).Hash -ne $hashes[$i]) {
+                throw "Binary fixture did not match native revision $revision."
+              }
+              Write-Host "Verified exact binary bytes at native revision $revision."
+            }
+            Invoke-Lore @('--offline', 'repository', 'verify')
+          } finally {
+            Set-Location $env:GITHUB_WORKSPACE
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }

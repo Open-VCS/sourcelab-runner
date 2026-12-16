@@ -56,7 +56,7 @@ try {
     }
 
     $runner = Join-Path $stage 'bin/sourcelab-runner.exe'
-    $go = Get-Command go -CommandType Application -ErrorAction Stop
+    $go = Get-Command go -CommandType Application -ErrorAction Stop | Select-Object -First 1
     $previousGOOS, $previousGOARCH, $previousCGO = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED
     Push-Location -LiteralPath $root
     try {

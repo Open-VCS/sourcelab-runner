@@ -1,11 +1,31 @@
 # Run only in a disposable, same-repository Windows CI VM.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$TestBinary)
+param(
+    [Parameter(Mandatory)][string]$TestBinary,
+    [string]$InstalledRunner,
+    [string]$Lore,
+    [string]$LoreServer
+)
 
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Windows workload identity proof requires a disposable GitHub-hosted Windows runner.'
 }
+$endToEnd = -not [string]::IsNullOrWhiteSpace($InstalledRunner)
+if ($endToEnd -ne (-not [string]::IsNullOrWhiteSpace($Lore)) -or
+    $endToEnd -ne (-not [string]::IsNullOrWhiteSpace($LoreServer))) {
+    throw 'Provide the installed Runner, Lore CLI, and Lore server together.'
+}
+$testName = if ($endToEnd) { 'TestOfficialLoreDedicatedWindowsRunner' } else { 'TestDedicatedWindowsWorkload' }
+$paths = if ($endToEnd) {
+    $values = @($InstalledRunner, $Lore, $LoreServer)
+    foreach ($entry in $values) {
+        if (-not [IO.Path]::IsPathFullyQualified($entry) -or -not (Test-Path -LiteralPath $entry -PathType Leaf)) {
+            throw 'The Windows integration executable paths must refer to existing absolute files.'
+        }
+    }
+    $values
+} else { @() }
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'The disposable fixture requires local administrator access to provision a non-admin test account.'
@@ -62,6 +82,8 @@ try {
 
     Set-Content -LiteralPath (Join-Path $root 'login.txt') -Value $account,$password -Encoding ascii
     $password = $null
+    @{ Test = $testName; EndToEnd = $endToEnd; Executables = @($paths) } |
+        ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $root 'fixture.json') -Encoding utf8
     Copy-Item -LiteralPath $TestBinary -Destination (Join-Path $root 'runner.test.exe')
     $invoke = Join-Path $root 'invoke.ps1'
     @'
@@ -72,8 +94,21 @@ $env:SOURCELAB_WINDOWS_TEST_WORKER = $login[0]
 $env:SOURCELAB_WINDOWS_TEST_PASSWORD = $login[1]
 $env:TMP = Join-Path $PSScriptRoot 'work'
 $env:TEMP = $env:TMP
+$fixture = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'fixture.json') -Raw | ConvertFrom-Json
+$testTimeout = '25s'
+if ($fixture.EndToEnd) {
+    $passwordFile = Join-Path $PSScriptRoot 'worker-password.txt'
+    Set-Content -LiteralPath $passwordFile -Value $login[1] -Encoding ascii
+    $env:SOURCELAB_TEST_WINDOWS_RUNNER = '1'
+    $env:SOURCELAB_TEST_WINDOWS_RUNNER_EXE = $fixture.Executables[0]
+    $env:SOURCELAB_TEST_LORE = $fixture.Executables[1]
+    $env:SOURCELAB_TEST_LORESERVER = $fixture.Executables[2]
+    $env:SOURCELAB_TEST_WINDOWS_WORKER_ACCOUNT = $login[0]
+    $env:SOURCELAB_TEST_WINDOWS_WORKER_PASSWORD_FILE = $passwordFile
+    $testTimeout = '6m'
+}
 $binary = Join-Path $PSScriptRoot 'runner.test.exe'
-& $binary '-test.run=^TestDedicatedWindowsWorkload$' '-test.v' '-test.timeout=25s' *> (Join-Path $PSScriptRoot 'proof.log')
+& $binary ("-test.run=^" + $fixture.Test + '$') '-test.v' "-test.timeout=$testTimeout" *> (Join-Path $PSScriptRoot 'proof.log')
 $code = $LASTEXITCODE
 Remove-Item Env:SOURCELAB_WINDOWS_TEST_PASSWORD
 Set-Content -LiteralPath (Join-Path $PSScriptRoot 'exit.txt') -Value $code -Encoding ascii
@@ -85,12 +120,12 @@ exit $code
     # The service-equivalent CI test process needs documented launch rights.
     # The workload must still run as the distinct, non-admin local account.
     $system = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount
-    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+    $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 8)
     Register-ScheduledTask -TaskName $task -Action $action -Principal $system -Settings $settings | Out-Null
     $taskCreated = $true
     Start-ScheduledTask -TaskName $task
     $exitPath = Join-Path $root 'exit.txt'
-    $giveUp = [DateTime]::UtcNow.AddSeconds(75)
+    $giveUp = [DateTime]::UtcNow.AddSeconds($(if ($endToEnd) { 420 } else { 75 }))
     while (-not (Test-Path -LiteralPath $exitPath -PathType Leaf) -and [DateTime]::UtcNow -lt $giveUp) {
         Start-Sleep -Milliseconds 250
     }
@@ -101,7 +136,7 @@ exit $code
         throw "Windows workload test did not report an exit status (scheduled task result: $code)."
     }
     if ((Get-Content -LiteralPath $exitPath -Raw).Trim() -ne '0' -or
-        -not (Select-String -LiteralPath $logPath -Pattern '^--- PASS: TestDedicatedWindowsWorkload ' -Quiet)) {
+        -not (Select-String -LiteralPath $logPath -Pattern ("^--- PASS: " + $testName + " ") -Quiet)) {
         throw 'Windows workload identity test did not pass.'
     }
 } finally {
