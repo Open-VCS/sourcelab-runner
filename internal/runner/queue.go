@@ -24,6 +24,7 @@ const (
 type job struct {
 	PipelineProtocol string    `json:"pipeline_protocol,omitempty"`
 	PipelineJob      string    `json:"pipeline_job,omitempty"`
+	CacheKeyDigest   string    `json:"cache_key_digest,omitempty"`
 	PipelineDigest   string    `json:"pipeline_digest,omitempty"`
 	PipelineApproval string    `json:"pipeline_approval,omitempty"`
 	VariablesVersion int       `json:"variables_version,omitempty"`
