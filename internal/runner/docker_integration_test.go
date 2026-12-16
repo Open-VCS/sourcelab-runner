@@ -118,4 +118,24 @@ func TestDockerIntegrationBuild(t *testing.T) {
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != source {
 		t.Fatalf("source changed: %q %v", raw, err)
 	}
+	t.Run("deadline removes active container", func(t *testing.T) {
+		c.ArtifactMiB, c.jobVariables, c.TimeoutSeconds = 0, nil, 15
+		c.Command = []string{"/bin/sh", "-ec", "printf 'started\n'; sleep 60; printf 'unexpected completion\n'"}
+		lease := job{ID: "timed-engine-smoke"}
+		run, stop := context.WithTimeout(t.Context(), c.timeout())
+		defer stop()
+		var output bytes.Buffer
+		err := dockerBuild(run, c, lease, checkout, &output)
+		if err == nil || !errors.Is(run.Err(), context.DeadlineExceeded) || errors.Is(err, errDockerCleanup) ||
+			!strings.Contains(output.String(), "started") || strings.Contains(output.String(), "unexpected completion") {
+			t.Fatalf("deadline did not stop an active container cleanly: %v (%v), output %q", err, run.Err(), output.String())
+		}
+		c.Command = []string{"/bin/sh", "-ec", "printf 'next job\n'"}
+		next, done := context.WithTimeout(t.Context(), 20*time.Second)
+		defer done()
+		output.Reset()
+		if err := dockerBuild(next, c, lease, checkout, &output); err != nil || !strings.Contains(output.String(), "next job") {
+			t.Fatalf("cleaned Docker slot could not run the next job: %v, output %q", err, output.String())
+		}
+	})
 }
