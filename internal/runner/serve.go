@@ -305,11 +305,22 @@ func (s *service) work(ctx context.Context) error {
 	return nil
 }
 
+// A dedicated job can include the server's legacy optional output
+// advertisement even when this worker cannot upload outputs. Unknown
+// capabilities and shared-job fields still fail closed.
+func dedicatedWindowsJob(c Config, j job) bool {
+	return (j.RepositoryID == "" || j.RepositoryID == c.RepositoryID) &&
+		(j.NativeID == "" || j.NativeID == c.LoreRepositoryID) &&
+		j.PipelineProtocol == "" && j.PipelineJob == "" && j.PipelineDigest == "" && j.PipelineApproval == "" &&
+		j.VariablesVersion == 0 && j.CacheKeyDigest == "" &&
+		(j.OutputCapability == "" || j.OutputCapability == managedOutputCapability)
+}
+
 func (s *service) execute(parent context.Context, j *job) (string, string, error) {
 	if !s.c.serverJobs() && !slices.Contains(s.c.Branches, j.Branch) {
 		return "cancelled", "Branch is no longer enabled in the runner", nil
 	}
-	if s.native != nil && ((j.RepositoryID != "" && j.RepositoryID != s.c.RepositoryID) || (j.NativeID != "" && j.NativeID != s.c.LoreRepositoryID) || j.PipelineProtocol != "" || j.PipelineJob != "" || j.VariablesVersion != 0 || j.OutputCapability != "" || j.CacheKeyDigest != "") {
+	if s.native != nil && !dedicatedWindowsJob(s.c, *j) {
 		return "failure", "Windows dedicated worker rejected an unexpected job capability", nil
 	}
 	if s.kubernetes != nil && !s.eligibleKubernetesJob(*j) {
