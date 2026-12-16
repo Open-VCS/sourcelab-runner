@@ -72,7 +72,8 @@ jobs:
             Expand-Archive -LiteralPath $zip -DestinationPath $bin
             $lore = Join-Path $bin 'lore.exe'
             function Invoke-Lore([string[]] $Arguments) {
-              & $lore @Arguments
+              # Match the Runner’s short-lived CLI mode: writes must not launch a background GC.
+              & $lore --no-gc @Arguments
               if ($LASTEXITCODE -ne 0) { throw "Lore failed: $Arguments ($LASTEXITCODE)" }
             }
             $actual = Invoke-Lore @('--version')
