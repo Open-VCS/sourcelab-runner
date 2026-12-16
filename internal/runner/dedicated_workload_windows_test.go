@@ -98,7 +98,14 @@ func TestDedicatedWindowsWorkload(t *testing.T) {
 	}
 	setACL := func(path, extra string) {
 		t.Helper()
-		sd, err := windows.SecurityDescriptorFromString("D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + owner.User.Sid.String() + ")" + extra)
+		// New workspace files must inherit the supervisor grants as well
+		// as the worker grant so the service can read the result.
+		inherit := ""
+		if path == workspace {
+			inherit = "OICI"
+		}
+		grants := "(A;" + inherit + ";FA;;;SY)(A;" + inherit + ";FA;;;BA)(A;" + inherit + ";FA;;;" + owner.User.Sid.String() + ")"
+		sd, err := windows.SecurityDescriptorFromString("D:P" + grants + extra)
 		if err != nil {
 			t.Fatal(err)
 		}
