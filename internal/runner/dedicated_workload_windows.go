@@ -56,15 +56,10 @@ func runDedicatedWindowsWorkload(ctx context.Context, worker windows.Token, exe,
 		return err
 	}
 	defer windows.CloseHandle(work)
-	root, err := windows.GetSystemWindowsDirectory()
+	env, err := windowsWorkloadEnvironment(workspace)
 	if err != nil {
 		return err
 	}
-	system, err := windows.GetSystemDirectory()
-	if err != nil {
-		return err
-	}
-	env := []string{"PATH=" + system, "SystemRoot=" + root, "TEMP=" + workspace, "TMP=" + workspace, "USERPROFILE=" + workspace}
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return err
@@ -127,4 +122,16 @@ func checkWindowsWorkerToken(worker windows.Token) error {
 		}
 	}
 	return nil
+}
+
+func windowsWorkloadEnvironment(workspace string) ([]string, error) {
+	root, err := windows.GetSystemWindowsDirectory()
+	if err != nil {
+		return nil, err
+	}
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		return nil, err
+	}
+	return []string{"PATH=" + system, "SystemRoot=" + root, "TEMP=" + workspace, "TMP=" + workspace, "USERPROFILE=" + workspace}, nil
 }
