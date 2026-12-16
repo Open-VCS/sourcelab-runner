@@ -20,6 +20,19 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: Verify tagged package versions
+        run: |
+          set -euo pipefail
+          stable="$(bash scripts/runner-package-version.sh v0.1.0)"
+          prerelease="$(bash scripts/runner-package-version.sh v0.1.0-rc.1)"
+          test "$stable" = '0.1.0'
+          test "$prerelease" = '0.1.0~rc.1'
+          dpkg --validate-version "$prerelease"
+          dpkg --compare-versions "$prerelease" lt "$stable"
+          if bash scripts/runner-package-version.sh version-without-tag; then
+            echo 'Accepted a malformed tag.' >&2
+            exit 1
+          fi
       - name: Format, vet and test
         run: |
           test -z "$(gofmt -l cmd internal)"
@@ -104,8 +117,7 @@ jobs:
           bash -n scripts/package-linux.sh
           package_version="0.0.0~dev.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            package_version="${GITHUB_REF_NAME#v}"
-            package_version="${package_version/-/~}"
+            package_version="$(bash scripts/runner-package-version.sh "$GITHUB_REF_NAME")"
           fi
           echo "version=$package_version" >> "$GITHUB_OUTPUT"
           export SOURCELAB_RUNNER_PACKAGE_VERSION="$package_version"
