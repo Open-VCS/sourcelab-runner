@@ -65,16 +65,12 @@ type queue struct {
 
 func openQueue(c Config) (*queue, error) {
 	root := c.StateDirectory
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	state, err := openRunnerState(root)
+	if err != nil {
 		return nil, err
 	}
-	resolved, err := filepath.EvalSymlinks(root)
-	if err != nil || resolved != root {
-		return nil, errors.New("runner state directory must not use symlinks")
-	}
-	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
-		return nil, errors.New("runner state directory must be private (mode 0700)")
+	if state != nil {
+		defer state.Close()
 	}
 	f, err := openQueueLock(filepath.Join(root, "lock"))
 	if err != nil {
@@ -283,6 +279,9 @@ func (q *queue) replace(j job) error {
 }
 
 func (c Config) queueScopeSuffix() string {
+	if c.nativeWindowsExecutor() {
+		return "\x00windows-native"
+	}
 	if c.kubernetesExecutor() {
 		return "\x00" + c.Trigger + "\x00" + c.CheckoutCredentialDirectory + "\x00kubernetes\x00" + c.Kubernetes.APIOrigin + "\x00" + c.Kubernetes.Namespace
 	}

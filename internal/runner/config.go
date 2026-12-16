@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 type Config struct {
 	jobCache                    *pipelineCacheWorkload // Per-attempt input, never persisted or read from TOML.
 	jobVariables                []ciVariable           // In-memory leased inputs, never configuration or receipt data.
+	Windows                     *WindowsNativeConfig   `toml:"windows_native"`
 	Executor                    string                 `toml:"executor"`
 	Kubernetes                  *KubernetesConfig      `toml:"kubernetes"`
 	CheckoutCredentialDirectory string                 `toml:"checkout_credential_directory"`
@@ -78,7 +80,19 @@ func LoadConfig(path string) (Config, error) {
 	if err := toml.NewDecoder(bytes.NewReader(b)).DisallowUnknownFields().Decode(&c); err != nil {
 		return Config{}, errors.New("invalid runner TOML or unknown setting")
 	}
-	if !c.kubernetesExecutor() && c.DockerSocket == "" {
+	if c.nativeWindowsExecutor() {
+		var work struct {
+			WorkMiB *int `toml:"work_mib"`
+		}
+		if err := toml.Unmarshal(b, &work); err != nil {
+			return Config{}, errors.New("invalid Windows Runner work_mib")
+		}
+		if work.WorkMiB == nil {
+			c.WorkMiB = 0
+		}
+	}
+
+	if !c.kubernetesExecutor() && !c.nativeWindowsExecutor() && c.DockerSocket == "" {
 		c.DockerSocket = "/var/run/docker.sock"
 	}
 	if c.Trigger == "" {
@@ -147,8 +161,29 @@ func cleanConfigPath(p string) bool {
 }
 
 func (c Config) validate() error {
-	if c.Executor != "" && c.Executor != "docker" && !c.kubernetesExecutor() {
-		return errors.New("executor must be docker or kubernetes")
+	if c.Executor != "" && c.Executor != "docker" && !c.kubernetesExecutor() && !c.nativeWindowsExecutor() {
+		return errors.New("executor must be docker, kubernetes or windows-native")
+	}
+	if c.Windows != nil && !c.nativeWindowsExecutor() {
+		return errors.New("windows_native settings require windows-native executor")
+	}
+	if c.nativeWindowsExecutor() {
+		if runtime.GOOS != "windows" {
+			return errors.New("windows-native executor requires Windows")
+		}
+		if c.Trigger != serverJobsTrigger || c.RepositoryPipeline || c.Image != "" || c.DockerBinary != "" || c.DockerSocket != "" ||
+			c.PipelineCache || c.PublishLogs || c.PublishLiveLogs || c.PublishArtifacts || c.ArtifactMiB != 0 {
+			return errors.New("windows-native permits only dedicated server_jobs and an operator executable, without Docker, repository pipelines or managed output")
+		}
+		if c.WorkMiB != 0 {
+			return errors.New("work_mib is not supported by windows-native; configure a dedicated managed workspace volume instead")
+		}
+		if err := c.validateWindowsNative(); err != nil {
+			return err
+		}
+		if len(c.Command) == 0 || !cleanConfigPath(c.Command[0]) || !strings.EqualFold(filepath.Ext(c.Command[0]), ".exe") {
+			return errors.New("windows-native command requires an absolute operator-managed .exe")
+		}
 	}
 	if !c.kubernetesExecutor() && c.Kubernetes != nil {
 		return errors.New("kubernetes settings require the Kubernetes executor")
@@ -190,7 +225,7 @@ func (c Config) validate() error {
 		return errors.New("Lore auth must use an HTTPS origin (HTTP only on loopback)")
 	}
 	paths := []string{c.StateDirectory, c.LoreBinary}
-	if !c.kubernetesExecutor() {
+	if !c.kubernetesExecutor() && !c.nativeWindowsExecutor() {
 		paths = append(paths, c.DockerBinary, c.DockerSocket)
 	}
 	if c.sharedJobs() {
@@ -224,7 +259,7 @@ func (c Config) validate() error {
 		}
 		seen[id] = true
 	}
-	if !pinnedImage.MatchString(c.Image) {
+	if !c.nativeWindowsExecutor() && !pinnedImage.MatchString(c.Image) {
 		return errors.New("set a digest-pinned build image")
 	}
 	if c.RepositoryPipeline {
@@ -235,7 +270,7 @@ func (c Config) validate() error {
 		return errors.New("set a valid operator build command")
 	}
 	if c.TimeoutSeconds < 15 || c.TimeoutSeconds > 7200 || c.MemoryMiB < 128 || c.MemoryMiB > 32768 ||
-		c.WorkMiB < 64 || c.WorkMiB > c.MemoryMiB || c.CPUs < 1 || c.CPUs > 32 {
+		(!c.nativeWindowsExecutor() && (c.WorkMiB < 64 || c.WorkMiB > c.MemoryMiB)) || c.CPUs < 1 || c.CPUs > 32 {
 		return errors.New("invalid runner timeout, CPU, memory, or workdir limit")
 	}
 	if c.PipelineCache && (!c.sharedJobs() || !c.RepositoryPipeline || c.kubernetesExecutor() ||
@@ -297,4 +332,35 @@ func (c Config) readRunnerToken() (string, error) {
 		return "", errors.New("runner credential does not match the configured job mode")
 	}
 	return token, nil
+}
+
+func (c Config) nativeWindowsExecutor() bool { return c.Executor == "windows-native" }
+
+// WindowsNativeConfig is trusted operator configuration for a dedicated host.
+type WindowsNativeConfig struct {
+	WorkerAccount      string `toml:"worker_account"`
+	WorkerPasswordFile string `toml:"worker_password_file"`
+	WorkDirectory      string `toml:"work_directory"`
+	CheckoutMiB        int    `toml:"checkout_mib"`
+}
+
+func (c Config) validateWindowsNative() error {
+	w := c.Windows
+	if w == nil || !windowsNativeAccount.MatchString(w.WorkerAccount) || !cleanConfigPath(w.WorkerPasswordFile) ||
+		!cleanConfigPath(w.WorkDirectory) || w.CheckoutMiB < 1 || w.CheckoutMiB > 32768 {
+		return errors.New("windows_native requires a local worker account, absolute protected credential and work paths, and checkout_mib in 1..32768")
+	}
+	if pathsOverlapFold(w.WorkDirectory, c.StateDirectory) || pathsOverlapFold(w.WorkDirectory, w.WorkerPasswordFile) ||
+		pathsOverlapFold(w.WorkDirectory, c.LoreToken) || pathsOverlapFold(w.WorkDirectory, c.RunnerToken) || len(c.Command) > 0 && pathsOverlapFold(w.WorkDirectory, c.Command[0]) {
+		return errors.New("Windows workspace must be separate from Runner state and credentials")
+	}
+	return nil
+}
+
+var windowsNativeAccount = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,19}$`)
+
+func pathsOverlapFold(a, b string) bool {
+	a = strings.TrimSuffix(strings.ToLower(filepath.Clean(a)), string(filepath.Separator))
+	b = strings.TrimSuffix(strings.ToLower(filepath.Clean(b)), string(filepath.Separator))
+	return a == b || strings.HasPrefix(a, b+string(filepath.Separator)) || strings.HasPrefix(b, a+string(filepath.Separator))
 }

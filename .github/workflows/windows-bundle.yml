@@ -1,0 +1,42 @@
+name: Windows Runner install proof
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-bundle.yml'
+      - 'cmd/sourcelab-runner/**'
+      - 'internal/runner/**'
+      - 'scripts/*-windows*.ps1'
+      - 'packaging/install-windows.ps1'
+      - 'go.mod'
+      - 'go.sum'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-bundle:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    name: Build and install the Windows AMD64 Runner package
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check the native worker and service lifecycle
+        shell: pwsh
+        run: |
+          go test -count=1 -v -run '^TestWindowsNative(CheckoutTransfer|RejectsUnsupportedModesBeforeStartup)$' ./internal/runner
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -count=1 -v -run '^TestRunnerServiceReportsReadyAfterValidationAndWaitsForShutdown$' ./cmd/sourcelab-runner
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package and validate a disposable Windows install
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'sourcelab-windows-bundle'
+          ./scripts/package-windows.ps1 -Version "0.0.0-dev.$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT" -OutputDirectory $out
+          ./scripts/test-windows-package.ps1 -PackageDirectory $out

@@ -21,6 +21,14 @@ import (
 	"time"
 )
 
+type nativeExecutor interface {
+	// start verifies the separately authenticated worker and establishes any
+	// host quota and process limits before any SourceLab job is claimed.
+	start(context.Context, Config) error
+	build(context.Context, Config, job, string, io.Writer) error
+	recoverInterrupted(Config, job) error
+}
+
 type service struct {
 	c      Config
 	q      *queue
@@ -33,17 +41,25 @@ type service struct {
 	// listener always uses the fixed Docker policy.
 	build                func(context.Context, Config, job, string, io.Writer) error
 	kubernetes           *kubernetesBackend
+	native               nativeExecutor
 	variablesV1          bool
 	dagUnsupported       bool
 	dagOutputUnsupported bool
 }
 
 func serve(ctx context.Context, c Config, logger *log.Logger) error {
+	return serveWithNative(ctx, c, logger, nil, nil)
+}
+
+func serveWithNative(ctx context.Context, c Config, logger *log.Logger, native nativeExecutor, ready func()) error {
 	if os.Geteuid() == 0 {
 		return errors.New("run SourceLab worker as a dedicated non-root account")
 	}
 	if err := c.validate(); err != nil {
 		return err
+	}
+	if c.nativeWindowsExecutor() != (native != nil) {
+		return errors.New("native Windows Runner requires a separately provisioned executor")
 	}
 	if c.sharedJobs() {
 		if err := validateCredentialRoot(c.CheckoutCredentialDirectory); err != nil {
@@ -78,17 +94,27 @@ func serve(ctx context.Context, c Config, logger *log.Logger) error {
 	if err := checkLoreVersion(ctx, c); err != nil {
 		return err
 	}
-	kube, err := c.setupKubernetes(ctx)
-	if err != nil {
-		return err
-	}
-	if kube == nil {
-		if err := checkDocker(ctx, c); err != nil {
+	var kube *kubernetesBackend
+	if native != nil {
+		if err := native.start(ctx, c); err != nil {
 			return err
 		}
+	} else {
+		kube, err = c.setupKubernetes(ctx)
+		if err != nil {
+			return err
+		}
+		if kube == nil {
+			if err := checkDocker(ctx, c); err != nil {
+				return err
+			}
+		}
 	}
-	s := &service{c: c, q: q, client: client, wake: make(chan struct{}, 1), logger: logger, now: time.Now, build: dockerBuild, kubernetes: kube}
-	if kube == nil && c.sharedJobs() {
+	s := &service{c: c, q: q, client: client, wake: make(chan struct{}, 1), logger: logger, now: time.Now, build: dockerBuild, kubernetes: kube, native: native}
+	if native != nil {
+		s.build = native.build
+	}
+	if native == nil && kube == nil && c.sharedJobs() {
 		err := checkDockerVariables(ctx, c)
 		s.variablesV1 = err == nil
 		if err != nil {
@@ -96,6 +122,9 @@ func serve(ctx context.Context, c Config, logger *log.Logger) error {
 		}
 	}
 	if c.serverJobs() {
+		if ready != nil {
+			ready()
+		}
 		s.logger.Print("SourceLab runner requesting jobs over outbound HTTPS")
 		return s.work(ctx)
 	}
@@ -245,7 +274,11 @@ func (s *service) work(ctx context.Context) error {
 			}
 			// A former process may have launched a container but cannot
 			// prove the exit result. Do not claim success or re-run it.
-			if err := dockerCleanup(s.c, containerName(s.c.StateDirectory, j.ID)); err != nil {
+			if s.native != nil {
+				if err := s.native.recoverInterrupted(s.c, j); err != nil {
+					return err
+				}
+			} else if err := dockerCleanup(s.c, containerName(s.c.StateDirectory, j.ID)); err != nil {
 				return err
 			}
 			if err := os.Remove(filepath.Join(s.q.dir, j.key()+artifactSuffix)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -275,6 +308,9 @@ func (s *service) work(ctx context.Context) error {
 func (s *service) execute(parent context.Context, j *job) (string, string, error) {
 	if !s.c.serverJobs() && !slices.Contains(s.c.Branches, j.Branch) {
 		return "cancelled", "Branch is no longer enabled in the runner", nil
+	}
+	if s.native != nil && ((j.RepositoryID != "" && j.RepositoryID != s.c.RepositoryID) || (j.NativeID != "" && j.NativeID != s.c.LoreRepositoryID) || j.PipelineProtocol != "" || j.PipelineJob != "" || j.VariablesVersion != 0 || j.OutputCapability != "" || j.CacheKeyDigest != "") {
+		return "failure", "Windows dedicated worker rejected an unexpected job capability", nil
 	}
 	if s.kubernetes != nil && !s.eligibleKubernetesJob(*j) {
 		return "failure", "Kubernetes backend rejected the job scope or immutable lease", nil
@@ -355,7 +391,7 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 	if s.kubernetes != nil && errors.Is(err, errJobLeaseLost) {
 		return "cancelled", "SourceLab could not confirm the Kubernetes job lease", nil
 	}
-	if errors.Is(err, errDockerCleanup) {
+	if errors.Is(err, errDockerCleanup) || (s.native != nil && isNativeCleanupFailure(err)) {
 		cleanup = false
 		return "", "", err
 	}

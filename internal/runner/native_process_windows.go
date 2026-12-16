@@ -49,7 +49,7 @@ func runWindowsProcess(ctx context.Context, exe, dir string, args, environment [
 	return runWindowsProcessWithToken(ctx, 0, exe, dir, args, environment, output)
 }
 
-func runWindowsProcessWithToken(ctx context.Context, worker windows.Token, exe, dir string, args, environment []string, output *os.File) (result error) {
+func runWindowsProcessWithToken(ctx context.Context, worker windows.Token, exe, dir string, args, environment []string, output *os.File, caps ...windowsWorkloadLimits) (result error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -83,11 +83,10 @@ func runWindowsProcessWithToken(ctx context.Context, worker windows.Token, exe, 
 		return fmt.Errorf("create Windows job: %w", err)
 	}
 	defer windows.CloseHandle(job)
-	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
-		return fmt.Errorf("set Windows job limits: %w", err)
+	if err := configureWindowsJob(job, caps...); err != nil {
+		return err
 	}
+
 	attr, err := windows.NewProcThreadAttributeList(2)
 	if err != nil {
 		return err
@@ -165,4 +164,25 @@ func runWindowsProcessWithToken(ctx context.Context, worker windows.Token, exe, 
 			return fmt.Errorf("unexpected Windows wait result %d", state)
 		}
 	}
+}
+
+func configureWindowsJob(job windows.Handle, caps ...windowsWorkloadLimits) error {
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if len(caps) > 0 {
+		limits.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_JOB_MEMORY
+		limits.JobMemoryLimit = uintptr(caps[0].memoryMiB) << 20
+	}
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		return fmt.Errorf("set Windows job limits: %w", err)
+	}
+	if len(caps) > 0 {
+		info := struct{ flags, rate uint32 }{0x1 | 0x4, caps[0].cpuRate}
+		const cpuRateControlInformation = 15
+		if _, err := windows.SetInformationJobObject(job, cpuRateControlInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+			return fmt.Errorf("set Windows job CPU limit: %w", err)
+		}
+	}
+
+	return nil
 }

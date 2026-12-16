@@ -246,7 +246,8 @@ go test -race ./...
 
 The [Kubernetes validation guide](KUBERNETES-EXECUTOR-VALIDATION.md) describes
 the disposable-cluster test. CI also covers DEB/RPM packaging and Windows
-state locking; native Windows and macOS job execution are not supported.
+state locking. Windows AMD64 also has a dedicated repository worker; see
+[Windows setup](Docs/WINDOWS_RUNNER.md). macOS job execution is not supported.
 
 ### Validate pipeline definitions in Go
 

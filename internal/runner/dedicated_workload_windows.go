@@ -18,7 +18,7 @@ const windowsWorkerReadOnly = windowsWorkerNoControl | windows.FILE_WRITE_DATA |
 // runDedicatedWindowsWorkload requires an operator-provisioned, separately
 // authenticated primary token, tool ACL and workspace ACL. It does not
 // provide a sandbox and must not be wired to pool/shared workload admission.
-func runDedicatedWindowsWorkload(ctx context.Context, worker windows.Token, exe, workspace string, args []string, out io.Writer) error {
+func runDedicatedWindowsWorkload(ctx context.Context, worker windows.Token, exe, workspace string, args []string, out io.Writer, caps ...windowsWorkloadLimits) error {
 	if worker == 0 || out == nil {
 		return errors.New("Windows dedicated workload requires a primary worker token and bounded output sink")
 	}
@@ -81,7 +81,7 @@ func runDedicatedWindowsWorkload(ctx context.Context, worker windows.Token, exe,
 		}
 		drained <- err
 	}()
-	procErr := runWindowsProcessWithToken(ctx, worker, exe, workspace, args, env, writer)
+	procErr := runWindowsProcessWithToken(ctx, worker, exe, workspace, args, env, writer, caps...)
 	writer.Close()
 	if errors.Is(procErr, errWindowsJobCleanup) {
 		reader.Close()

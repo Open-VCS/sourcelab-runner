@@ -48,17 +48,6 @@ func (b *boundedLog) Write(p []byte) (int, error) {
 	return original, errors.Join(error1, error2)
 }
 
-func loreEnvironment(home, ca string) []string {
-	env := []string{"PATH=/usr/bin:/bin", "HOME=" + home, "TMPDIR=" + home,
-		"XDG_CONFIG_HOME=" + filepath.Join(home, "config"), "XDG_DATA_HOME=" + filepath.Join(home, "data"),
-		"XDG_CACHE_HOME=" + filepath.Join(home, "cache"), "XDG_STATE_HOME=" + filepath.Join(home, "state"),
-		"LORE_FRAGMENT_BUDGET_MIB=64"}
-	if ca != "" {
-		env = append(env, "SSL_CERT_FILE="+ca)
-	}
-	return env
-}
-
 func loreCmd(ctx context.Context, c Config, dir string, env []string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, c.LoreBinary, append([]string{"--non-interactive", "--no-pager", "--no-gc"}, args...)...)
 	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, 2*time.Second
