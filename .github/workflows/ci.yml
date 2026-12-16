@@ -76,6 +76,9 @@ jobs:
           SOURCELAB_TEST_DOCKER_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$image")" \
             go test -count=1 -v -run '^TestDockerIntegrationBuild$' ./internal/runner
 
+      - name: Exercise cross-platform release manifest checks
+        run: bash scripts/test-release-bundles.sh
+
   bundle:
     name: Linux ${{ matrix.arch }} bundle
     runs-on: ${{ matrix.os }}
@@ -104,8 +107,7 @@ jobs:
           bash -n scripts/package-linux.sh
           package_version="0.0.0~dev.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            package_version="${GITHUB_REF_NAME#v}"
-            package_version="${package_version/-/~}"
+            package_version="$(bash scripts/runner-package-version.sh "$GITHUB_REF_NAME")"
           fi
           echo "version=$package_version" >> "$GITHUB_OUTPUT"
           export SOURCELAB_RUNNER_PACKAGE_VERSION="$package_version"
@@ -199,39 +201,39 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+  windows-release:
+    name: Windows release qualification
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/windows-bundle.yml
+    with:
+      sourcelab_revision: 6cbfd45ba27f730476f01f68086e60561346f624
+
   release:
-    name: Publish version-tagged bundles
+    name: Publish cross-platform version-tagged bundles
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [go, bundle]
+    needs: [go, bundle, windows-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          pattern: sourcelab-runner-linux-*
+          pattern: sourcelab-runner-*
           merge-multiple: true
           path: bundles
+      - name: Verify the exact cross-platform release inventory
+        run: bash scripts/verify-release-bundles.sh "$GITHUB_REF_NAME" bundles
       - name: Publish the verified release assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd bundles
-          for arch in amd64 arm64; do
-            sha256sum --check --strict "sourcelab-runner-linux-$arch.tar.gz.sha256"
-            checksums=(sourcelab-runner_*_"$arch".deb.sha256)
-            test "${#checksums[@]}" -eq 1
-            sha256sum --check --strict "${checksums[0]}"
-          done
-          for rpm_arch in x86_64 aarch64; do
-            checksums=(sourcelab-runner-*."$rpm_arch".rpm.sha256)
-            test "${#checksums[@]}" -eq 1
-            sha256sum --check --strict "${checksums[0]}"
-          done
           opts=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then opts+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${opts[@]}" \
-            sourcelab-runner-linux-{amd64,arm64}.tar.gz{,.sha256} sourcelab-runner_*.deb sourcelab-runner_*.deb.sha256 sourcelab-runner-*.rpm sourcelab-runner-*.rpm.sha256
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${opts[@]}" -- *

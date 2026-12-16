@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/Open-VCS/sourcelab-runner/actions/workflows/ci.yml"><img src="https://github.com/Open-VCS/sourcelab-runner/actions/workflows/ci.yml/badge.svg?branch=main" alt="Runner main branch CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3-blue" alt="GPLv3 licence"></a>
-  <a href="https://github.com/Open-VCS/sourcelab-runner/releases"><img src="https://img.shields.io/badge/download-Linux_packages-2496ED" alt="Linux package releases"></a>
+  <a href="https://github.com/Open-VCS/sourcelab-runner/releases"><img src="https://img.shields.io/badge/download-Runner_packages-2496ED" alt="Runner package releases"></a>
 </p>
 
 <p align="center">
@@ -248,6 +248,12 @@ The [Kubernetes validation guide](KUBERNETES-EXECUTOR-VALIDATION.md) describes
 the disposable-cluster test. CI also covers DEB/RPM packaging and Windows
 state locking. Windows AMD64 also has a dedicated repository worker; see
 [Windows setup](Docs/WINDOWS_RUNNER.md). macOS job execution is not supported.
+
+Versioned releases require validated Linux AMD64 and ARM64 DEB, RPM, and tar
+bundles and a Windows AMD64 ZIP with matching checksums. The Windows candidate
+is built and installed on Windows, then must complete the branch and pinned
+pull-request jobs against SourceLab and official Lore before it can be
+published. The publication check applies to stable and prerelease tags.
 
 ### Validate pipeline definitions in Go
 

@@ -1,25 +1,19 @@
-name: Windows Runner install proof
-
+name: Verify the Windows Runner release candidate
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/windows-bundle.yml'
-      - 'cmd/sourcelab-runner/**'
-      - 'internal/runner/**'
-      - 'scripts/*-windows*.ps1'
-      - 'packaging/install-windows.ps1'
-      - 'go.mod'
-      - 'go.sum'
-
+  workflow_call:
+    inputs:
+      sourcelab_revision:
+        description: Reviewed commit containing the installed Runner acceptance test
+        type: string
+        required: true
 permissions:
   contents: read
-
 jobs:
-  windows-bundle:
-    if: github.event.pull_request.head.repo.full_name == github.repository
-    name: Build and install the Windows AMD64 Runner package
+  verify:
+    name: Build, install, and run the exact Windows candidate
     runs-on: windows-2025
-    timeout-minutes: 15
+    timeout-minutes: 25
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,16 +21,35 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Check the native worker and service lifecycle
+      - name: Check Windows runtime and queue persistence
         shell: pwsh
         run: |
-          go test -count=1 -v -run '^TestWindows(Native(CheckoutTransfer|RejectsUnsupportedModesBeforeStartup)|LoreCredentialEnvironmentIsSeparate|QueueStatePersistsAcrossRestart)$' ./internal/runner
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $PSNativeCommandUseErrorActionPreference = $true
+          go test -count=1 -v -run '^TestWindows(Native(CheckoutTransfer|RejectsUnsupportedModesBeforeStartup)|LoreCredentialEnvironmentIsSeparate|QueueStatePersistsAcrossRestart|Dedicated(JobAcceptsOnlyKnownOptionalOutputAndKeepsItLocal|ScratchIsShortAndLeaseSpecific))$' ./internal/runner
           go test -count=1 -v -run '^TestRunnerServiceReportsReadyAfterValidationAndWaitsForShutdown$' ./cmd/sourcelab-runner
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Package and validate a disposable Windows install
+      - name: Build and smoke-test the exact package
         shell: pwsh
         run: |
-          $out = Join-Path $env:RUNNER_TEMP 'sourcelab-windows-bundle'
-          ./scripts/package-windows.ps1 -Version "0.0.0-dev.$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT" -OutputDirectory $out
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = "0.0.0-dev.$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
+          if ($env:GITHUB_REF_TYPE -ceq 'tag') {
+            $version = $env:GITHUB_REF_NAME.Substring(1)
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'sourcelab-windows-release'
+          ./scripts/package-windows.ps1 -Version $version -OutputDirectory $out
           ./scripts/test-windows-package.ps1 -PackageDirectory $out
+      - name: Run both jobs using the exact installed package and stock Lore
+        shell: pwsh
+        env:
+          SOURCELAB_FIXTURE_REVISION: ${{ inputs.sourcelab_revision }}
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'sourcelab-windows-release'
+          ./scripts/test-windows-release-workloads.ps1 -BundleDirectory $out -SourceLabRevision $env:SOURCELAB_FIXTURE_REVISION
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sourcelab-runner-windows-amd64
+          path: |
+            ${{ runner.temp }}/sourcelab-windows-release/sourcelab-runner-windows-amd64.zip
+            ${{ runner.temp }}/sourcelab-windows-release/sourcelab-runner-windows-amd64.zip.sha256
+          compression-level: 0
+          if-no-files-found: error
