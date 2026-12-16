@@ -90,10 +90,18 @@ try {
     $zip = [IO.Compression.ZipFile]::Open($file, [IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($name in ($paths + 'SHA256SUMS')) {
-            $entry = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-                $zip, (Join-Path $stage $name), $name, [IO.Compression.CompressionLevel]::Optimal)
+            $entry = $zip.CreateEntry($name, [IO.Compression.CompressionLevel]::Optimal)
+            # Assign deterministic metadata before writing the entry stream.
             $entry.LastWriteTime = $fixed
             $entry.ExternalAttributes = 0
+            $inputFile = [IO.File]::OpenRead((Join-Path $stage $name))
+            try {
+                $destination = $entry.Open()
+                try { $inputFile.CopyTo($destination) }
+                finally { $destination.Dispose() }
+            } finally {
+                $inputFile.Dispose()
+            }
         }
     } finally {
         $zip.Dispose()
