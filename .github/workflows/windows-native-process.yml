@@ -1,0 +1,27 @@
+name: Windows native process proof
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-native-process.yml'
+      - 'go.mod'
+      - 'go.sum'
+      - 'internal/runner/native_process_windows*.go'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-process:
+    name: Verify Windows native process lifetime
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Test exact arguments, exit status, and process-tree cancellation
+        run: go test -count=1 -v -run '^TestWindowsNativeProcess$' ./internal/runner
