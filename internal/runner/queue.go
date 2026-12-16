@@ -186,14 +186,7 @@ func writeAtomic(dir, dest string, b []byte) error {
 	if err := errors.Join(temp.Sync(), temp.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(temp.Name(), dest); err != nil {
-		return err
-	}
-	root, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	return errors.Join(root.Sync(), root.Close())
+	return publishQueueFile(dir, temp.Name(), dest)
 }
 
 func (q *queue) store(j job) error {

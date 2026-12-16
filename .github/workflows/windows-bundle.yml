@@ -30,7 +30,7 @@ jobs:
       - name: Check the native worker and service lifecycle
         shell: pwsh
         run: |
-          go test -count=1 -v -run '^TestWindows(Native(CheckoutTransfer|RejectsUnsupportedModesBeforeStartup)|LoreCredentialEnvironmentIsSeparate)$' ./internal/runner
+          go test -count=1 -v -run '^TestWindows(Native(CheckoutTransfer|RejectsUnsupportedModesBeforeStartup)|LoreCredentialEnvironmentIsSeparate|QueueStatePersistsAcrossRestart)$' ./internal/runner
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -count=1 -v -run '^TestRunnerServiceReportsReadyAfterValidationAndWaitsForShutdown$' ./cmd/sourcelab-runner
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

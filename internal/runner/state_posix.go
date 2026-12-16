@@ -22,3 +22,14 @@ func openRunnerState(root string) (*os.File, error) {
 	}
 	return nil, nil
 }
+
+func publishQueueFile(dir, from, to string) error {
+	if err := os.Rename(from, to); err != nil {
+		return err
+	}
+	root, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(root.Sync(), root.Close())
+}
