@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/Open-VCS/sourcelab-runner/pipeline"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -311,9 +312,11 @@ func TestDAGRunnerNegotiatesAndDurablyBindsCheckout(t *testing.T) {
 	cases := []struct {
 		name      string
 		oldServer bool
+		approval  bool
 		change    func(*serverAssignment)
 	}{
 		{name: "exact pinned assignment"},
+		{name: "exact approval pinned across restart", approval: true},
 		{name: "unsupported server", oldServer: true},
 		{name: "unexpected downgrade assignment", oldServer: true, change: func(v *serverAssignment) {
 			v.PipelineProtocol = pipelineDAGV1
@@ -325,6 +328,11 @@ func TestDAGRunnerNegotiatesAndDurablyBindsCheckout(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			expected := a
+			if tc.approval {
+				expected.PipelineProtocol = pipeline.DAGApprovalProtocol
+				expected.PipelineApproval = "4b9f7c7b-dcda-45d4-9e9c-45ed3fb231ba"
+			}
 			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var request map[string]string
 				if r.URL.Path != poolWorkerPath || r.Header.Get("Authorization") != "Bearer "+secret || json.NewDecoder(r.Body).Decode(&request) != nil || request["action"] != "claim" {
@@ -332,7 +340,13 @@ func TestDAGRunnerNegotiatesAndDurablyBindsCheckout(t *testing.T) {
 					w.WriteHeader(http.StatusUnauthorized)
 					return
 				}
-				v := a
+				v := expected
+				if request["pipeline_protocol"] == pipelineDAGV1 && r.Header.Get(pipeline.DAGApprovalHeader) != pipeline.DAGApprovalHeaderValue {
+					t.Error("named worker did not advertise approval support")
+				}
+				if request["pipeline_protocol"] == "" && r.Header.Get(pipeline.DAGApprovalHeader) != "" {
+					t.Error("legacy worker retry still advertises a named protocol")
+				}
 				if tc.oldServer {
 					if request["pipeline_protocol"] != "" {
 						w.WriteHeader(http.StatusUnprocessableEntity)
@@ -385,12 +399,19 @@ func TestDAGRunnerNegotiatesAndDurablyBindsCheckout(t *testing.T) {
 				}
 				return
 			}
-			if j.PipelineProtocol != pipelineDAGV1 || j.PipelineJob != a.PipelineJob || j.PipelineDigest != a.PipelineDigest {
+			if j.PipelineProtocol != expected.PipelineProtocol || j.PipelineJob != a.PipelineJob || j.PipelineDigest != a.PipelineDigest || j.PipelineApproval != expected.PipelineApproval {
 				t.Fatal("job plan missing after restart")
 			}
-			checkout := sharedCheckout{serverAssignment: a, Path: "owner/repository", Token: strings.Repeat("x", 72)}
+			checkout := sharedCheckout{serverAssignment: expected, Path: "owner/repository", Token: strings.Repeat("x", 72)}
 			if _, err := sharedCheckoutConfig(c, j, checkout); err != nil {
 				t.Fatal(err)
+			}
+			if tc.approval {
+				other := checkout
+				other.PipelineApproval = "63b54f5a-1c65-4232-bee8-1fc6af8bf982"
+				if _, err := sharedCheckoutConfig(c, j, other); err == nil {
+					t.Fatal("another approval matched this checkout")
+				}
 			}
 			checkout.PipelineJob = "Sibling"
 			if _, err := sharedCheckoutConfig(c, j, checkout); err == nil {

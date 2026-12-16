@@ -128,6 +128,14 @@ configuration format and serial behavior are unchanged.
 Keep version 1 YAML for revisions still assigned to older runner binaries;
 they reject version 2 rather than silently running a different command.
 
+The approval-aware protocol is negotiated only by compatible repository
+pipeline workers. A gated version 2 job must carry the same approval receipt
+at assignment and checkout and still match the exact pinned YAML. A legacy
+server can continue using the earlier protocol but cannot dispatch a gated job.
+Approval-aware jobs do not receive managed CI/CD variables, log upload or
+artifact upload capability. SourceLab must also support deployment approvals;
+upgrading the Runner alone does not make a deployment approval control available.
+
 ## Logs, failures, and updates
 
 - SourceLab displays the result for the exact revision, not the moving branch.
@@ -269,3 +277,15 @@ checks the execution path only, not Lore checkout or forge queue integration.
 SourceLab Runner is open-source software under the [GNU General Public License,
 version 3](LICENSE). The official Lore CLI is distributed under its own license;
 see the bundled Lore license and third-party notices.
+
+### Repository pipeline cache
+
+Set `pipeline_cache = true` together with `repository_pipeline = true`
+on a repository-scoped shared Linux Docker runner without managed output.
+A SourceLab version 3 named pipeline can set a literal `cache_key` per job.
+The job receives a fresh checkout and can store up to a 1 MiB cache archive
+from `SOURCELAB_CACHE_DIR`. Verified cache input is read-only host data copied
+into a bounded container tmpfs, not a writable host mount. Cache transport is
+bound to the job lease and never offers managed variables or uploaded logs and
+artifacts on those attempts. Older servers continue to use their ordinary
+supported pipeline modes.

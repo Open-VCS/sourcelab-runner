@@ -34,7 +34,7 @@ func sharedCheckoutConfig(c Config, j job, a sharedCheckout) (Config, error) {
 	if !c.sharedJobs() || !validJobRepository(c, j) ||
 		a.ID != j.ID || a.Lease != j.Lease || a.RepositoryID != j.RepositoryID ||
 		a.NativeID != j.NativeID || a.Branch != j.Branch || a.Revision != j.Revision || a.OutputCapability != j.OutputCapability || (a.OutputCapability != "" && !validDAGManagedOutput(c, j)) ||
-		a.PipelineProtocol != j.PipelineProtocol || a.PipelineJob != j.PipelineJob || a.PipelineDigest != j.PipelineDigest ||
+		a.PipelineProtocol != j.PipelineProtocol || a.PipelineJob != j.PipelineJob || a.PipelineDigest != j.PipelineDigest || a.PipelineApproval != j.PipelineApproval || a.CacheKeyDigest != j.CacheKeyDigest ||
 		!sharedNativeOrigin(c.LoreURL) || !origin(c.authURL(), "https", false) {
 		return Config{}, errors.New("checkout does not match the assigned job pin")
 	}
