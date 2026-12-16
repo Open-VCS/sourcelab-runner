@@ -36,7 +36,7 @@ func TestWindowsPrivateInput(t *testing.T) {
 		}
 	}
 	root := t.TempDir()
-	parent := filepath.Join(root, "private inputs")
+	parent := filepath.Join(root, "private-inputs")
 	if err := os.Mkdir(parent, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,9 @@ func TestWindowsPrivateInput(t *testing.T) {
 	}
 	// Junctions need no unprivileged symlink enablement and exercise an
 	// intermediate reparse component rather than the final name.
-	out, err := exec.Command("cmd.exe", "/d", "/c", `mklink /J "`+link+`" "`+parent+`"`).CombinedOutput()
+	cmd := exec.Command("cmd.exe", "/d", "/c", "mklink", "/J", "alias", "private-inputs")
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("create junction fixture: %v: %s", err, out)
 	}
