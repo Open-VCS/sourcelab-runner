@@ -83,13 +83,38 @@ func checkOut(ctx context.Context, c Config, j job, scratch string) (string, err
 	return checkOutWithHome(ctx, c, j, scratch, home, scratch, token)
 }
 
+// Report only fixed classes; the native login stream can contain account or
+// endpoint details and must never be printed to a log.
+func loreLoginFailure(text string) error {
+	output := strings.ToLower(text)
+	switch {
+	case strings.Contains(output, "too long"), strings.Contains(output, "os error 206"):
+		return errors.New("stock Lore login failed: native path too long")
+	case strings.Contains(output, "unknownissuer"), strings.Contains(output, "invalid peer certificate"), strings.Contains(output, "certificate verify"):
+		return errors.New("stock Lore login failed: server certificate could not be verified")
+	case strings.Contains(output, "connection refused"), strings.Contains(output, "failed to connect"), strings.Contains(output, "actively refused"), strings.Contains(output, "dns error"):
+		return errors.New("stock Lore login failed: could not connect to the auth service")
+	case strings.Contains(output, "unauthenticated"), strings.Contains(output, "invalid token"), strings.Contains(output, "permission denied"):
+		return errors.New("stock Lore login failed: credential or local access refused")
+	case strings.Contains(output, "not found"), strings.Contains(output, "path specified"):
+		return errors.New("stock Lore login failed: required path or service not found")
+	case strings.Contains(output, "unknown argument"), strings.Contains(output, "unexpected argument"):
+		return errors.New("stock Lore login failed: native command rejected an argument")
+	default:
+		return errors.New("stock Lore login failed")
+	}
+}
+
 func checkOutWithHome(ctx context.Context, c Config, j job, scratch, home, loginDir, token string) (string, error) {
 	defer os.RemoveAll(home)
 	env := loreEnvironment(home, c.CAFile)
 	login := loreCmd(ctx, c, loginDir, append(env, "LORE_TOKEN="+token),
 		"auth", "login", c.LoreURL, "--token-type", "api-key", "--auth-url", c.authURL(), "--no-browser")
+	var loginOutput bytes.Buffer
+	login.Stdout = &boundedLog{w: &loginOutput, n: 8192}
+	login.Stderr = login.Stdout
 	if err := login.Run(); err != nil {
-		return "", errors.New("stock Lore login failed")
+		return "", loreLoginFailure(loginOutput.String())
 	}
 	checkout := filepath.Join(scratch, "source")
 	if err := loreCmd(ctx, c, scratch, env, "clone", "--revision", j.Branch+"@"+j.Revision, c.LoreURL, checkout).Run(); err != nil {

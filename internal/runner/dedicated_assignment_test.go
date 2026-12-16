@@ -3,6 +3,8 @@ package runner
 import (
 	"context"
 	"io"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -43,5 +45,21 @@ func TestWindowsDedicatedJobAcceptsOnlyKnownOptionalOutputAndKeepsItLocal(t *tes
 		if dedicatedWindowsJob(config, invalid) {
 			t.Fatal("dedicated Windows worker accepted an unsupported job")
 		}
+	}
+}
+
+func TestWindowsDedicatedScratchIsShortAndLeaseSpecific(t *testing.T) {
+	s := &service{native: inertDedicatedNative{}, q: &queue{dir: t.TempDir()}}
+	j := job{Branch: strings.Repeat("a", 32), Revision: strings.Repeat("b", 64), Lease: "b2c170ab-be06-471d-94d5-19cef4019051"}
+	old := s.supervisorScratch(j)
+	if filepath.Dir(old) != s.q.dir || len(filepath.Base(old)) >= len(j.key()) {
+		t.Fatalf("invalid private scratch path: %s", old)
+	}
+	j.Lease = "51d08f8f-7051-42e5-b620-2aa1226def72"
+	if s.supervisorScratch(j) == old {
+		t.Fatal("second lease shares the same checkout")
+	}
+	if got := loreLoginFailure("private-marker ERROR: filename too long").Error(); got != "stock Lore login failed: native path too long" {
+		t.Fatalf("unexpected diagnosis: %s", got)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -284,8 +285,15 @@ func (s *service) work(ctx context.Context) error {
 			if err := os.Remove(filepath.Join(s.q.dir, j.key()+artifactSuffix)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			if err := os.RemoveAll(filepath.Join(s.q.dir, j.key()+".work")); err != nil {
+			if err := os.RemoveAll(s.supervisorScratch(j)); err != nil {
 				return err
+			}
+			if s.native != nil {
+				// Recover interrupted checkouts written before the short
+				// Windows scratch name was introduced.
+				if err := os.RemoveAll(filepath.Join(s.q.dir, j.key()+".work")); err != nil {
+					return err
+				}
 			}
 			j.Result, j.Message, j.State, j.Updated = "cancelled", "Runner interrupted before recording a build result", "reporting", now
 		case "reporting":
@@ -316,6 +324,15 @@ func dedicatedWindowsJob(c Config, j job) bool {
 		(j.OutputCapability == "" || j.OutputCapability == managedOutputCapability)
 }
 
+// Leave room for native credential-store and checkout descendants on Windows,
+// without reducing lease uniqueness or changing the private state root.
+func (s *service) supervisorScratch(j job) string {
+	if s.native != nil {
+		return filepath.Join(s.q.dir, "checkout-"+hex.EncodeToString(stableID(j.key())))
+	}
+	return filepath.Join(s.q.dir, j.key()+".work")
+}
+
 func (s *service) execute(parent context.Context, j *job) (string, string, error) {
 	if !s.c.serverJobs() && !slices.Contains(s.c.Branches, j.Branch) {
 		return "cancelled", "Branch is no longer enabled in the runner", nil
@@ -328,7 +345,7 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 	}
 	ctx, cancel := context.WithTimeout(parent, s.c.timeout())
 	defer cancel()
-	scratch := filepath.Join(s.q.dir, j.key()+".work")
+	scratch := s.supervisorScratch(*j)
 	if err := os.Mkdir(scratch, 0o700); err != nil {
 		return "failure", "SourceLab runner could not create a build workspace", nil
 	}
