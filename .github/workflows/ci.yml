@@ -16,10 +16,23 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: Verify tagged package versions
+        run: |
+          set -euo pipefail
+          stable="$(bash scripts/runner-package-version.sh v0.1.0)"
+          prerelease="$(bash scripts/runner-package-version.sh v0.1.0-rc.1)"
+          test "$stable" = '0.1.0'
+          test "$prerelease" = '0.1.0~rc.1'
+          dpkg --validate-version "$prerelease"
+          dpkg --compare-versions "$prerelease" lt "$stable"
+          if bash scripts/runner-package-version.sh version-without-tag; then
+            echo 'Accepted a malformed tag.' >&2
+            exit 1
+          fi
       - name: Format, vet and test
         run: |
           test -z "$(gofmt -l cmd internal)"
@@ -94,7 +107,7 @@ jobs:
             rpm_arch: aarch64
             os: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
