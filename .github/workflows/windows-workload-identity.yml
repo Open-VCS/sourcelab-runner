@@ -1,0 +1,36 @@
+name: Windows workload identity proof
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-workload-identity.yml'
+      - 'go.mod'
+      - 'go.sum'
+      - 'scripts/test-windows-workload-identity.ps1'
+      - 'internal/runner/dedicated_workload_windows*.go'
+      - 'internal/runner/native_process_windows*.go'
+      - 'internal/runner/private_input_windows*.go'
+
+permissions:
+  contents: read
+
+jobs:
+  identity:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    name: Verify the Windows child cannot read its supervisor's private input
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Run a real workload with a disposable non-admin Windows identity
+        shell: pwsh
+        run: |
+          $binary = Join-Path $env:RUNNER_TEMP 'runner-identity.test.exe'
+          go test -c -o $binary ./internal/runner
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/test-windows-workload-identity.ps1 -TestBinary $binary

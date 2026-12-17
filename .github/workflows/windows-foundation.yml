@@ -38,16 +38,14 @@ jobs:
           go-version-file: go.mod
       - name: Test native Windows state-lock semantics
         run: go test -count=1 -v -run '^TestWindowsQueueLock' ./internal/runner
-      - name: Verify Windows does not ship a Linux worker executable
-        shell: bash
+      - name: Verify the native Windows Runner executable
+        shell: pwsh
         run: |
-          set -euo pipefail
-          if output="$(go build ./cmd/sourcelab-runner 2>&1)"; then
-            echo 'Windows CLI must remain unavailable until a native executor ships'
-            exit 1
-          fi
-          printf '%s\n' "$output"
-          [[ "$output" == *'undefined: runner.Serve'* ]]
+          $binary = Join-Path $env:RUNNER_TEMP 'sourcelab-runner.exe'
+          go build -trimpath -o $binary ./cmd/sourcelab-runner
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $binary -h
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify pinned Windows Lore can restore exact binary revisions
         shell: pwsh

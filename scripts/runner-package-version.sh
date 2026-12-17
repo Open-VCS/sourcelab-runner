@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
-# Keep package naming identical when building and verifying a tag.
+# Shared by the Linux package builder and the release asset verifier.
 set -euo pipefail
-
-if [[ $# != 1 || ! "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
-  printf '%s\n' 'Expected a vMAJOR.MINOR.PATCH tag with an optional prerelease suffix.' >&2
+pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z]+)(\.[0-9A-Za-z]+)*)?$'
+if [[ $# != 1 || ! "$1" =~ $pattern || ${#1} -gt 126 ]]; then
+  printf '%s\n' 'Expected a vMAJOR.MINOR.PATCH tag with an optional dot-separated prerelease suffix.' >&2
   exit 1
 fi
 version=${1#v}
-# A literal tilde sorts a prerelease before the corresponding final version.
+if [[ "$version" == *-* ]]; then
+  IFS=. read -ra identifiers <<< "${version#*-}"
+  for identifier in "${identifiers[@]}"; do
+    if [[ "$identifier" =~ ^0[0-9]+$ ]]; then
+      printf '%s\n' 'Numeric prerelease identifiers cannot have leading zeros.' >&2
+      exit 1
+    fi
+  done
+fi
 printf '%s\n' "${version/-/\~}"

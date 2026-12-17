@@ -1,0 +1,55 @@
+name: Verify the Windows Runner release candidate
+on:
+  workflow_call:
+    inputs:
+      sourcelab_revision:
+        description: Reviewed commit containing the installed Runner acceptance test
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: Build, install, and run the exact Windows candidate
+    runs-on: windows-2025
+    timeout-minutes: 25
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check Windows runtime and queue persistence
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          go test -count=1 -v -run '^TestWindows(Native(CheckoutTransfer|RejectsUnsupportedModesBeforeStartup)|LoreCredentialEnvironmentIsSeparate|QueueStatePersistsAcrossRestart|Dedicated(JobAcceptsOnlyKnownOptionalOutputAndKeepsItLocal|ScratchIsShortAndLeaseSpecific))$' ./internal/runner
+          go test -count=1 -v -run '^TestRunnerServiceReportsReadyAfterValidationAndWaitsForShutdown$' ./cmd/sourcelab-runner
+      - name: Build and smoke-test the exact package
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = "0.0.0-dev.$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
+          if ($env:GITHUB_REF_TYPE -ceq 'tag') {
+            $version = $env:GITHUB_REF_NAME.Substring(1)
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'sourcelab-windows-release'
+          ./scripts/package-windows.ps1 -Version $version -OutputDirectory $out
+          ./scripts/test-windows-package.ps1 -PackageDirectory $out
+      - name: Run both jobs using the exact installed package and stock Lore
+        shell: pwsh
+        env:
+          SOURCELAB_FIXTURE_REVISION: ${{ inputs.sourcelab_revision }}
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'sourcelab-windows-release'
+          ./scripts/test-windows-release-workloads.ps1 -BundleDirectory $out -SourceLabRevision $env:SOURCELAB_FIXTURE_REVISION
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sourcelab-runner-windows-amd64
+          path: |
+            ${{ runner.temp }}/sourcelab-windows-release/sourcelab-runner-windows-amd64.zip
+            ${{ runner.temp }}/sourcelab-windows-release/sourcelab-runner-windows-amd64.zip.sha256
+          compression-level: 0
+          if-no-files-found: error

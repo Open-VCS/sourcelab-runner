@@ -1,0 +1,136 @@
+package runner
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+func TestDedicatedWindowsChild(t *testing.T) {
+	i := 0
+	for i < len(os.Args) && os.Args[i] != "--" {
+		i++
+	}
+	if i == len(os.Args) {
+		return
+	}
+	if os.Getenv("SOURCELAB_WINDOWS_TEST_PASSWORD") != "" {
+		os.Exit(31)
+	}
+	if _, err := os.ReadFile(os.Args[i+1]); !os.IsPermission(err) {
+		os.Exit(32)
+	}
+	if err := os.WriteFile("workload-proof", []byte("ok"), 0600); err != nil {
+		os.Exit(33)
+	}
+	fmt.Println("separate Windows identity proved")
+	os.Exit(0)
+}
+
+func TestDedicatedWindowsWorkload(t *testing.T) {
+	username, password := os.Getenv("SOURCELAB_WINDOWS_TEST_WORKER"), os.Getenv("SOURCELAB_WINDOWS_TEST_PASSWORD")
+	if username == "" && password == "" {
+		t.Skip("requires opt-in disposable non-admin Windows workload identity and service launch privileges")
+	}
+	if username == "" || password == "" {
+		t.Fatal("both fixture account inputs are required")
+	}
+	// Fixture provisioner supplies a disposable local account with batch logon
+	// rights. Production token provisioning is not part of this prototype.
+	user, err := windows.UTF16PtrFromString(username)
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain, _ := windows.UTF16PtrFromString(".")
+	pass, err := windows.UTF16FromString(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var worker windows.Token
+	call := windows.NewLazySystemDLL("advapi32.dll").NewProc("LogonUserW")
+	ok, _, callErr := call.Call(uintptr(unsafe.Pointer(user)), uintptr(unsafe.Pointer(domain)), uintptr(unsafe.Pointer(&pass[0])), 4, 0, uintptr(unsafe.Pointer(&worker)))
+	runtime.KeepAlive(pass)
+	clear(pass)
+	if ok == 0 {
+		t.Fatal("fixture worker login failed:", callErr)
+	}
+	defer worker.Close()
+	supervisor, err := windows.OpenCurrentProcessToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer supervisor.Close()
+	owner, err := supervisor.GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	consumer, err := worker.GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := t.TempDir()
+	workspace := filepath.Join(fixture, "build space")
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(fixture, "proof.exe")
+	if err := os.WriteFile(exe, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(fixture, "private-token")
+	if err := os.WriteFile(secret, []byte("synthetic local-only token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	setACL := func(path, extra string) {
+		t.Helper()
+		// New workspace files must inherit the supervisor grants as well
+		// as the worker grant so the service can read the result.
+		inherit := ""
+		if path == workspace {
+			inherit = "OICI"
+		}
+		grants := "(A;" + inherit + ";FA;;;SY)(A;" + inherit + ";FA;;;BA)(A;" + inherit + ";FA;;;" + owner.User.Sid.String() + ")"
+		sd, err := windows.SecurityDescriptorFromString("D:P" + grants + extra)
+		if err != nil {
+			t.Fatal(err)
+		}
+		acl, _, err := sd.DACL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setACL(secret, "")
+	sid := consumer.User.Sid.String()
+	setACL(fixture, "(A;;0x1200a9;;;"+sid+")")
+	setACL(exe, "(A;;0x1200a9;;;"+sid+")")
+	setACL(workspace, "(A;OICI;0x1301bf;;;"+sid+")")
+	var got bytes.Buffer
+	args := []string{"-test.run=^TestDedicatedWindowsChild$", "--", secret}
+	if err := runDedicatedWindowsWorkload(t.Context(), worker, exe, workspace, args, &got); err != nil {
+		t.Fatalf("dedicated Windows child did not execute: %v; %s", err, got.String())
+	}
+	if !strings.Contains(got.String(), "separate Windows identity proved") {
+		t.Fatal("child did not prove credential denial")
+	}
+	if raw, err := os.ReadFile(filepath.Join(workspace, "workload-proof")); err != nil || string(raw) != "ok" {
+		t.Fatalf("workspace proof: %q, %v", raw, err)
+	}
+}

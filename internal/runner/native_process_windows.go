@@ -45,7 +45,11 @@ func waitWindowsJobEmpty(job windows.Handle) error {
 // runWindowsProcess is a process-lifetime primitive, not an isolation
 // boundary. The caller must supply an operator-trusted executable and environment
 // and run it under a dedicated, unprivileged Windows account.
-func runWindowsProcess(ctx context.Context, exe, dir string, args, environment []string, output *os.File) (result error) {
+func runWindowsProcess(ctx context.Context, exe, dir string, args, environment []string, output *os.File) error {
+	return runWindowsProcessWithToken(ctx, 0, exe, dir, args, environment, output)
+}
+
+func runWindowsProcessWithToken(ctx context.Context, worker windows.Token, exe, dir string, args, environment []string, output *os.File, caps ...windowsWorkloadLimits) (result error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -79,11 +83,10 @@ func runWindowsProcess(ctx context.Context, exe, dir string, args, environment [
 		return fmt.Errorf("create Windows job: %w", err)
 	}
 	defer windows.CloseHandle(job)
-	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
-		return fmt.Errorf("set Windows job limits: %w", err)
+	if err := configureWindowsJob(job, caps...); err != nil {
+		return err
 	}
+
 	attr, err := windows.NewProcThreadAttributeList(2)
 	if err != nil {
 		return err
@@ -117,9 +120,16 @@ func runWindowsProcess(ctx context.Context, exe, dir string, args, environment [
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := windows.CreateProcess(app, cmd, nil, nil, true, windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_UNICODE_ENVIRONMENT|windows.CREATE_NO_WINDOW, &block[0], cwd, &start.StartupInfo, &proc); err != nil {
+	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_NO_WINDOW)
+	if worker != 0 {
+		err = windows.CreateProcessAsUser(worker, app, cmd, nil, nil, true, flags, &block[0], cwd, &start.StartupInfo, &proc)
+	} else {
+		err = windows.CreateProcess(app, cmd, nil, nil, true, flags, &block[0], cwd, &start.StartupInfo, &proc)
+	}
+	if err != nil {
 		return fmt.Errorf("start process inside Windows job: %w", err)
 	}
+
 	defer windows.CloseHandle(proc.Process)
 	defer windows.CloseHandle(proc.Thread)
 	defer func() {
@@ -154,4 +164,25 @@ func runWindowsProcess(ctx context.Context, exe, dir string, args, environment [
 			return fmt.Errorf("unexpected Windows wait result %d", state)
 		}
 	}
+}
+
+func configureWindowsJob(job windows.Handle, caps ...windowsWorkloadLimits) error {
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if len(caps) > 0 {
+		limits.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_JOB_MEMORY
+		limits.JobMemoryLimit = uintptr(caps[0].memoryMiB) << 20
+	}
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
+		return fmt.Errorf("set Windows job limits: %w", err)
+	}
+	if len(caps) > 0 {
+		info := struct{ flags, rate uint32 }{0x1 | 0x4, caps[0].cpuRate}
+		const cpuRateControlInformation = 15
+		if _, err := windows.SetInformationJobObject(job, cpuRateControlInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+			return fmt.Errorf("set Windows job CPU limit: %w", err)
+		}
+	}
+
+	return nil
 }

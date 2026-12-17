@@ -18,6 +18,10 @@ var errWindowsPrivateInput = errors.New("Windows Runner input must be a private 
 // directory handle. It never resolves a reparse point, even in the middle
 // of the path; the handle inspected is the handle returned to the caller.
 func openWindowsProtectedPath(path string, directory bool) (windows.Handle, error) {
+	return openWindowsPathWithACL(path, directory, nil, 0)
+}
+
+func openWindowsPathWithACL(path string, directory bool, worker *windows.SID, workerDeny windows.ACCESS_MASK) (windows.Handle, error) {
 	volume := filepath.VolumeName(path)
 	if len(volume) != 2 || volume[1] != ':' || !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.ContainsAny(path[2:], ":\x00\r\n/") || len(path) <= 3 {
 		return 0, errWindowsPrivateInput
@@ -77,7 +81,7 @@ func openWindowsProtectedPath(path string, directory bool) (windows.Handle, erro
 	if typ, err := windows.GetFileType(parent); err != nil || typ != windows.FILE_TYPE_DISK {
 		return 0, errWindowsPrivateInput
 	}
-	if err := validateWindowsPrivateACL(parent, directory); err != nil {
+	if err := validateWindowsPrivateACL(parent, directory, worker, workerDeny); err != nil {
 		return 0, err
 	}
 	h := parent
@@ -85,7 +89,7 @@ func openWindowsProtectedPath(path string, directory bool) (windows.Handle, erro
 	return h, nil
 }
 
-func validateWindowsPrivateACL(h windows.Handle, directory bool) error {
+func validateWindowsPrivateACL(h windows.Handle, directory bool, worker *windows.SID, workerDeny windows.ACCESS_MASK) error {
 	token, err := windows.OpenCurrentProcessToken()
 	if err != nil {
 		return errWindowsPrivateInput
@@ -132,7 +136,14 @@ func validateWindowsPrivateACL(h windows.Handle, directory bool) error {
 		switch ace.Header.AceType {
 		case windows.ACCESS_DENIED_ACE_TYPE:
 		case windows.ACCESS_ALLOWED_ACE_TYPE:
-			if ace.Header.AceSize < 16 || !allowed((*windows.SID)(unsafe.Pointer(&ace.SidStart))) {
+			if ace.Header.AceSize < 16 {
+				return errWindowsPrivateInput
+			}
+			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+			if allowed(sid) {
+				continue
+			}
+			if worker == nil || !worker.Equals(sid) || ace.Mask&workerDeny != 0 {
 				return errWindowsPrivateInput
 			}
 		default:

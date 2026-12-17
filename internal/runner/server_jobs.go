@@ -239,7 +239,7 @@ func (s *service) executeLeased(parent context.Context, j *job) (string, string,
 		}
 	}()
 	state, msg, err := s.execute(ctx, j)
-	if err == nil && ctx.Err() == nil && (!s.c.poolJobs() && j.OutputCapability == managedOutputCapability || validDAGManagedOutput(s.c, *j)) {
+	if err == nil && ctx.Err() == nil && s.serverJobOutputsEnabled(*j) {
 		if outputErr := s.publishJobOutputs(ctx, j); outputErr != nil {
 			s.logger.Printf("runner delivery %s: optional managed output was not published; local copies were retained", j.ID)
 		}
@@ -264,4 +264,9 @@ func (s *service) reportServerJob(ctx context.Context, j *job, now time.Time) {
 	default:
 		j.Next = now.Add(5 * time.Second)
 	}
+}
+
+func (s *service) serverJobOutputsEnabled(j job) bool {
+	// The native Windows executor does not upload logs or artifacts.
+	return s.native == nil && (!s.c.poolJobs() && j.OutputCapability == managedOutputCapability || validDAGManagedOutput(s.c, j))
 }
