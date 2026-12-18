@@ -1,6 +1,8 @@
 # Install SourceLab Runner
 
-Use [the Fedora RPM](#fedora-rpm) or the Debian package below. Both bundle the official Lore CLI.
+For a dedicated Windows AMD64 runner, use the [Windows ZIP setup and upgrade guide](Docs/WINDOWS_RUNNER.md).
+
+On Linux, use [the Fedora RPM](#fedora-rpm) or the Debian package below. Both bundle the official Lore CLI.
 
 On Ubuntu 24.04+ with Docker already running, install **one Runner
 package** with the official Lore CLI included. No Go, separate Lore install,
