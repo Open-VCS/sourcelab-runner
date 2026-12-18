@@ -65,6 +65,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Installed runner does not start.' }
     & (Join-Path $install 'bin/lore.exe') --version
     if ($LASTEXITCODE -ne 0) { throw 'Installed official Lore does not start.' }
+    & (Join-Path $PSScriptRoot 'test-windows-installed-lore.ps1') -Install $install -TempRoot $test -ExpandedPackage $expanded
     Write-Host 'Verified package checksum, rejected corrupted file, repeat install, installed executable ACLs and native binary startup.'
 } finally {
     if (Test-Path -LiteralPath $test) { Remove-Item -LiteralPath $test -Recurse -Force }

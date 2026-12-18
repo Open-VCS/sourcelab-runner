@@ -81,13 +81,20 @@ func LoadConfig(path string) (Config, error) {
 		return Config{}, errors.New("invalid runner TOML or unknown setting")
 	}
 	if c.nativeWindowsExecutor() {
-		var work struct {
-			WorkMiB *int `toml:"work_mib"`
+		var options struct {
+			WorkMiB    *int    `toml:"work_mib"`
+			LoreBinary *string `toml:"lore_binary"`
 		}
-		if err := toml.Unmarshal(b, &work); err != nil {
-			return Config{}, errors.New("invalid Windows Runner work_mib")
+		if err := toml.Unmarshal(b, &options); err != nil {
+			return Config{}, errors.New("invalid Windows Runner options")
 		}
-		if work.WorkMiB == nil {
+		if runtime.GOOS == "windows" && options.LoreBinary == nil {
+			c.LoreBinary, err = platformBundledLore()
+			if err != nil {
+				return Config{}, err
+			}
+		}
+		if options.WorkMiB == nil {
 			c.WorkMiB = 0
 		}
 	}

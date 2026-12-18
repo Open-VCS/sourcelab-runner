@@ -37,3 +37,9 @@ func readSecretInput(path string, maximum int) ([]byte, error) {
 	}
 	return b, nil
 }
+
+func platformBundledLore() (string, error) {
+	return "", errors.New("windows-native executor requires Windows")
+}
+
+func bundleReparsePoint(os.FileInfo) bool { return false }

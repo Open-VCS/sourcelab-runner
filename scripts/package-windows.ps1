@@ -61,7 +61,11 @@ try {
     Push-Location -LiteralPath $root
     try {
         $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = 'windows', 'amd64', '0'
-        & $go.Source build -mod=readonly -buildvcs=false -trimpath -o $runner ./cmd/sourcelab-runner
+        # Bind automatic sibling selection to the bytes extracted from the
+        # checksum-pinned upstream archive, not just the executable's name.
+        $loreDigest = (Get-FileHash -LiteralPath (Join-Path $stage 'bin/lore.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+        $flags = "-X github.com/Open-VCS/sourcelab-runner/internal/runner.windowsBundleDigest=$loreDigest"
+        & $go.Source build -mod=readonly -buildvcs=false -trimpath -ldflags $flags -o $runner ./cmd/sourcelab-runner
         if ($LASTEXITCODE -ne 0) { throw 'Failed to build a native Windows runner.' }
     } finally {
         $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $previousGOOS, $previousGOARCH, $previousCGO

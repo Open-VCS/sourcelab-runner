@@ -40,7 +40,8 @@ lore_url = "lores://lore.example.com:41337/native-repository"
 repository_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 lore_repository_id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 state_directory = 'C:\Runner\state'
-lore_binary = 'C:\Program Files\SourceLab Runner\0.1.0\bin\lore.exe'
+# Installed package: omit lore_binary to use the verified version's adjacent lore.exe.
+# Standalone/custom install: set lore_binary to the exact absolute path.
 lore_token_file = 'C:\Runner\secrets\lore-token'
 runner_token_file = 'C:\Runner\secrets\runner-token'
 command = ['C:\Runner\tools\build.exe']
@@ -63,3 +64,24 @@ input. The copy cap limits the incoming checkout, not the amount a running job
 can write. Provision a dedicated bounded work volume separately. Use the
 Linux Docker or Kubernetes executor for modes where this native executor does
 not support the required features.
+
+## Upgrades and rollback
+
+Install the verified new ZIP side by side. After active jobs finish, stop the
+old supervisor, change its launch target (or SCM executable path) to the new
+version's `bin\sourcelab-runner.exe` and start it with the same config and
+state directory. Installing the ZIP does not switch a running service.
+
+With `lore_binary` omitted, an installed Runner uses only **its own**
+`bin\lore.exe` and checks the binary's SHA-256 against the one embedded
+in that packaged Runner. It never searches PATH, selects the newest install,
+or falls back to a different version. Both installed and custom binaries must pass
+the Runner's existing pinned Lore version check. An explicitly configured
+path remains authoritative, including after an upgrade. If it points into an
+old package, remove that setting to opt in or update the path yourself.
+
+Keep the previous install until you have verified a completed job. To switch
+back, stop the new supervisor and launch the retained version with its
+matching Lore/config. Older Runners that required `lore_binary` still need
+the explicit path in their config. Do not run both against the same state.
+Remove only a retired version directory, not the config, tokens or queue.
