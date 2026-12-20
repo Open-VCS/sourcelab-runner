@@ -141,6 +141,7 @@ jobs:
           tar -xzf "$name" -C "$RUNNER_TEMP/unpacked-bundle"
           cd "$RUNNER_TEMP/unpacked-bundle"
           sha256sum --check --strict SHA256SUMS
+          test "$(./bin/sourcelab-runner --version)" = "sourcelab-runner ${tag#v}"
           ./bin/sourcelab-runner -h
           ./bin/lore --version
           cd "$RUNNER_TEMP/bundle"

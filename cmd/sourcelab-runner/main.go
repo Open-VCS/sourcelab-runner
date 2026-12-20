@@ -14,7 +14,19 @@ import (
 	"github.com/Open-VCS/sourcelab-runner/internal/runner"
 )
 
+// Set by the release packagers with -ldflags. An ordinary source build must
+// never claim the VERSION of a published release.
+var buildVersion = "development"
+
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
+		fmt.Println("sourcelab-runner", buildVersion)
+		return
+	}
+	flag.Usage = func() {
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [options] | --version\n", os.Args[0])
+		flag.PrintDefaults()
+	}
 	if len(os.Args) > 1 && os.Args[1] == "setup" {
 		if err := runSetup(os.Args[2:]); err != nil && !errors.Is(err, flag.ErrHelp) {
 			log.Fatalf("setup: %v", err)

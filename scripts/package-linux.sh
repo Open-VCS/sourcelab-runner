@@ -65,7 +65,7 @@ install -m 0644 "$root/LICENSE" "$root/cmd/sourcelab-runner/"runner{,.shared,.ku
 (
     cd "$root"
     GOTOOLCHAIN=local GOWORK=off GOFLAGS='' CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
-        go build -mod=readonly -buildvcs=false -trimpath -ldflags='-s -w' -o "$bundle/bin/sourcelab-runner" ./cmd/sourcelab-runner
+        go build -mod=readonly -buildvcs=false -trimpath -ldflags="-s -w -X main.buildVersion=${package_version/\~/-}" -o "$bundle/bin/sourcelab-runner" ./cmd/sourcelab-runner
 )
 for name in lore sourcelab-runner; do
     built_machine="$(readelf -h "$bundle/bin/$name" | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p')"
