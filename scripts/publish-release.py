@@ -53,8 +53,9 @@ class GitHub:
     def upload(self, paths):
         gh("release", "upload", self.tag, "--repo", self.repo, "--", *map(str, paths))
 
-    def publish(self):
-        gh("release", "edit", self.tag, "--repo", self.repo, "--verify-tag", "--draft=false")
+    def publish(self, release_id):
+        # Address the draft we verified, not another lookup by tag name.
+        self.api(f"releases/{release_id}", "--method", "PATCH", "-F", "draft=false")
 
 
 def remote_inventory(release, expected, tag):
@@ -64,6 +65,9 @@ def remote_inventory(release, expected, tag):
     for asset in release["assets"]:
         name = asset["name"]
         digest = asset.get("digest") or ""
+        if (release["draft"] and name in expected and asset["state"] == "starter"
+                and asset.get("size") == 0 and not digest):
+            raise ValueError(f"GitHub left an empty upload for {name}. See README: incomplete draft upload")
         if (name not in expected or name in result or asset["state"] != "uploaded"
                 or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)):
             raise ValueError(f"unexpected, incomplete or unverifiable remote asset: {name}")
@@ -104,8 +108,9 @@ def publish(store, tag, commit, directory):
         complete(remote, expected)
         print(f"{tag} is already published and complete: {release['html_url']}")
         return
-    if release["target_commitish"] != commit:
-        raise ValueError("draft does not target the qualified commit")
+    # GitHub ignores target_commitish when a tag already exists; it can report
+    # the default branch even for a draft whose verified tag has this exact SHA.
+    # Pin the immutable tag commit and the numeric draft ID, not that field.
     if any(expected[name] != digest for name, digest in remote.items()):
         raise ValueError("draft assets differ; re-run the failed job using its original artifacts")
     missing = sorted(set(expected) - set(remote))
@@ -119,7 +124,7 @@ def publish(store, tag, commit, directory):
     if staged != expected:
         raise ValueError("draft assets do not match the qualified artifacts")
     complete(staged, expected)
-    store.publish()
+    store.publish(release["id"])
     result = store.release()
     if not result or result["draft"] or result["id"] != release["id"]:
         raise ValueError("release was not published")

@@ -267,6 +267,12 @@ belongs to exactly one commit. For a failed upload, re-run the failed release
 job to resume its draft with the same qualified artifacts; CI never overwrites
 a published release or moves a tag.
 
+**Incomplete draft upload:** GitHub can leave a zero-byte attachment in the
+`starter` state after an upload error. In the **unpublished draft only**, remove
+only the failed zero-byte attachment identified by CI, then re-run **failed jobs**
+to reuse the original verified bytes. Do not delete a tag, a published asset,
+or a successfully uploaded file. CI deliberately never deletes remote assets.
+
 ### Validate pipeline definitions in Go
 
 The [`pipeline`](pipeline) package parses the same v1 and v2 YAML that

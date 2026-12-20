@@ -46,7 +46,8 @@ class Store:
                 self.interrupt = False
                 raise OSError("connection lost during upload")
 
-    def publish(self):
+    def publish(self, release_id):
+        assert self.data["id"] == release_id
         assert self.data["draft"] and len(self.data["assets"]) == 14
         self.writes.append("publish")
         self.data["draft"] = False
@@ -79,6 +80,22 @@ class Publication(unittest.TestCase):
         self.run_publish()
         self.assertFalse(self.store.writes)
 
+    def test_draft_with_default_target_and_exact_tag(self):
+        self.store.target = SHA
+        self.store.create_draft("main")  # target_commitish is advisory on an existing tag
+        self.run_publish()
+        self.assertEqual(self.store.writes, ["draft", "upload", "publish"])
+
+    def test_replaced_draft_is_not_published(self):
+        upload = self.store.upload
+        def replace_during_upload(paths):
+            upload(paths)
+            self.store.data = dict(self.store.data, id=99)
+        self.store.upload = replace_during_upload
+        with self.assertRaisesRegex(ValueError, "changed while staging"):
+            self.run_publish()
+        self.assertNotIn("publish", self.store.writes)
+
     def test_existing_tag(self):
         self.store.target = SHA
         self.run_publish()
@@ -97,6 +114,16 @@ class Publication(unittest.TestCase):
         self.assertTrue(self.store.release()["draft"])
         self.run_publish()
         self.assertEqual(self.store.writes, ["tag", "draft", "upload", "upload", "publish"])
+
+    def test_failed_starter_never_deleted(self):
+        self.store.target = SHA
+        self.store.create_draft("main")
+        self.store.release()["assets"].append({"name": "sourcelab-runner-windows-amd64.zip",
+            "state": "starter", "size": 0, "digest": None})
+        self.store.writes.clear()
+        with self.assertRaisesRegex(ValueError, "incomplete draft upload"):
+            self.run_publish()
+        self.assertFalse(self.store.writes)
 
     def test_conflicting_unpublished_bytes_not_overwritten(self):
         self.store.interrupt = True
