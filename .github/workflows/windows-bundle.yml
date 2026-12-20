@@ -27,16 +27,20 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           go test -count=1 -v -run '^TestWindows(Native(CheckoutTransfer|RejectsUnsupportedModesBeforeStartup)|LoreCredentialEnvironmentIsSeparate|QueueStatePersistsAcrossRestart|Dedicated(JobAcceptsOnlyKnownOptionalOutputAndKeepsItLocal|ScratchIsShortAndLeaseSpecific))$' ./internal/runner
           go test -count=1 -v -run '^TestRunnerServiceReportsReadyAfterValidationAndWaitsForShutdown$' ./cmd/sourcelab-runner
+      - name: Select the same release version as Linux
+        id: version
+        shell: bash
+        run: |
+          tag="$(bash scripts/runner-release-tag.sh)"
+          echo "number=${tag#v}" >> "$GITHUB_OUTPUT"
       - name: Build and smoke-test the exact package
         shell: pwsh
+        env:
+          RUNNER_VERSION: ${{ steps.version.outputs.number }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $version = "0.0.0-dev.$env:GITHUB_RUN_NUMBER.$env:GITHUB_RUN_ATTEMPT"
-          if ($env:GITHUB_REF_TYPE -ceq 'tag') {
-            $version = $env:GITHUB_REF_NAME.Substring(1)
-          }
           $out = Join-Path $env:RUNNER_TEMP 'sourcelab-windows-release'
-          ./scripts/package-windows.ps1 -Version $version -OutputDirectory $out
+          ./scripts/package-windows.ps1 -Version $env:RUNNER_VERSION -OutputDirectory $out
           ./scripts/test-windows-package.ps1 -PackageDirectory $out
       - name: Run both jobs using the exact installed package and stock Lore
         shell: pwsh

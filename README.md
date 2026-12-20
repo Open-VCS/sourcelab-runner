@@ -48,9 +48,10 @@ guides before allowing contributor builds.
 
 ## Get started
 
-1. **Install.** Use the [Linux package guide](INSTALL.md) for Docker, or the
-   [dedicated Kubernetes setup](KUBERNETES-EXECUTOR-SETUP.md). Both use the same
-   Runner packages. See the [installation reference](INSTALL_REFERENCE.md)
+1. **Install.** Download the package and its checksum from [Runner Releases](https://github.com/Open-VCS/sourcelab-runner/releases).
+   Use the [Linux package guide](INSTALL.md) for Docker, the
+   [Kubernetes setup](KUBERNETES-EXECUTOR-SETUP.md) for a Linux controller,
+   or the [Windows AMD64 ZIP guide](Docs/WINDOWS_RUNNER.md) for a dedicated Windows worker. See the [installation reference](INSTALL_REFERENCE.md)
    for rootless Docker, private CAs and alternate installs.
 2. **Register.** In SourceLab, open **Administration → Runners**, the team's
    **Runners** panel, or **Repository settings → Runners**. Choose the
@@ -253,7 +254,27 @@ Versioned releases require validated Linux AMD64 and ARM64 DEB, RPM, and tar
 bundles and a Windows AMD64 ZIP with matching checksums. The Windows candidate
 is built and installed on Windows, then must complete the branch and pinned
 pull-request jobs against SourceLab and official Lore before it can be
-published. The publication check applies to stable and prerelease tags.
+published. The publication check applies to stable releases and prerelease tags.
+
+**Maintainers:** every new commit promoted to `stable` needs a new version.
+A promotion reusing a version already assigned to another commit cannot publish.
+Choose the next Runner version in [VERSION](VERSION) (one line,
+`MAJOR.MINOR.PATCH`) and merge the reviewed release candidate into `stable`.
+Runner CI builds that exact commit, runs the Linux and installed Windows gates,
+then creates the tag, generated release notes, packages and checksums in the same
+run. No local checkout, manual tag push or separate publish workflow is needed.
+`main` builds are development previews. Existing `vX.Y.Z[-prerelease]` tag
+builds are also supported; prereleases are not stable promotions. Each version
+belongs to exactly one commit. For a failed upload, re-run the failed release
+job to resume its draft with the same qualified artifacts; CI never overwrites
+a published release or moves a tag. Stable releases publish in a serialized queue;
+only a higher numeric stable version becomes **Latest**, never a prerelease.
+
+**Incomplete draft upload:** GitHub can leave a zero-byte attachment in the
+`starter` state after an upload error. In the **unpublished draft only**, remove
+only the failed zero-byte attachment identified by CI, then re-run **failed jobs**
+to reuse the original verified bytes. Do not delete a tag, a published asset,
+or a successfully uploaded file. CI deliberately never deletes remote assets.
 
 ### Validate pipeline definitions in Go
 

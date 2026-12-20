@@ -13,9 +13,11 @@ Debian-based hosts need glibc 2.39 or newer.
 
 Download the `sourcelab-runner_<version>_arm64.deb` and its matching
 `.sha256` from [Runner releases](https://github.com/Open-VCS/sourcelab-runner/releases).
-Use `arm64` on Oracle ARM or `amd64` on Intel/AMD. Before the first
-tagged release, use the package from a successful
-[Runner CI run](https://github.com/Open-VCS/sourcelab-runner/actions).
+Use `arm64` on Oracle ARM or `amd64` on Intel/AMD. Stable releases are numbered
+`vMAJOR.MINOR.PATCH`. The Windows ZIP and Linux tarballs use fixed asset names;
+the release tag in the download URL selects the version. Successful
+[Runner CI runs](https://github.com/Open-VCS/sourcelab-runner/actions) on
+`main` provide development previews, not stable releases.
 
 In the download directory, with one matching package per architecture:
 

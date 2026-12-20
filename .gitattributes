@@ -1,0 +1,2 @@
+# Git Bash on the Windows runner also executes these scripts.
+*.sh text eol=lf
