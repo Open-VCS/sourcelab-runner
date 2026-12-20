@@ -3,7 +3,7 @@ name: Runner CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, stable]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -15,11 +15,19 @@ jobs:
     name: Linux build and tests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      release_tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: Validate Runner version selection
+        id: version
+        run: |
+          bash scripts/test-runner-release-tag.sh
+          tag="$(bash scripts/runner-release-tag.sh)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - name: Verify tagged package versions
         run: |
           set -euo pipefail
@@ -90,7 +98,9 @@ jobs:
             go test -count=1 -v -run '^TestDockerIntegrationBuild$' ./internal/runner
 
       - name: Exercise cross-platform release manifest checks
-        run: bash scripts/test-release-bundles.sh
+        run: |
+          bash scripts/test-release-bundles.sh
+          python3 scripts/test-publish-release.py
 
   bundle:
     name: Linux ${{ matrix.arch }} bundle
@@ -118,10 +128,8 @@ jobs:
         run: |
           set -euo pipefail
           bash -n scripts/package-linux.sh
-          package_version="0.0.0~dev.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            package_version="$(bash scripts/runner-package-version.sh "$GITHUB_REF_NAME")"
-          fi
+          tag="$(bash scripts/runner-release-tag.sh)"
+          package_version="$(bash scripts/runner-package-version.sh "$tag")"
           echo "version=$package_version" >> "$GITHUB_OUTPUT"
           export SOURCELAB_RUNNER_PACKAGE_VERSION="$package_version"
           scripts/package-linux.sh "$RUNNER_TARGET_ARCH" "$RUNNER_TEMP/bundle"
@@ -223,8 +231,13 @@ jobs:
 
   release:
     name: Publish cross-platform version-tagged bundles
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && !github.event.deleted && (github.ref == 'refs/heads/stable' || startsWith(github.ref, 'refs/tags/v'))
     needs: [go, bundle, windows-release]
+    concurrency:
+      group: runner-release-${{ needs.go.outputs.release_tag }}
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: ${{ needs.go.outputs.release_tag }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -233,20 +246,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: sourcelab-runner-*
           merge-multiple: true
           path: bundles
-      - name: Verify the exact cross-platform release inventory
-        run: bash scripts/verify-release-bundles.sh "$GITHUB_REF_NAME" bundles
-      - name: Publish the verified release assets
+      - name: Publish only the verified three-platform release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd bundles
-          opts=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then opts+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${opts[@]}" -- *
+        run: python3 scripts/publish-release.py "$RELEASE_TAG" "$(git rev-parse HEAD)" bundles
