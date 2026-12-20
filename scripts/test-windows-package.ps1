@@ -61,6 +61,10 @@ try {
             }
         }
     }
+    $reported = & (Join-Path $install 'bin/sourcelab-runner.exe') --version
+    if ($LASTEXITCODE -ne 0 -or $reported -isnot [string] -or $reported -cne "sourcelab-runner $version") {
+        throw 'Installed Runner did not report the exact Windows package version.'
+    }
     & (Join-Path $install 'bin/sourcelab-runner.exe') -h
     if ($LASTEXITCODE -ne 0) { throw 'Installed runner does not start.' }
     & (Join-Path $install 'bin/lore.exe') --version

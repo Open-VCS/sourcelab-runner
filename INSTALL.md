@@ -31,6 +31,10 @@ For upgrades, install the newer `.deb` the same way, then restart **Runner
 only**. The package does not touch your settings, tokens, or Docker service.
 Other compatible Linux setups can use the [tarball or source install](INSTALL_REFERENCE.md).
 
+Starting with packages built after v0.1.0, run `sourcelab-runner --version`
+(`sourcelab-runner.exe --version` on Windows) before registration to see the
+installed Runner version. A plain source build reports `development`.
+
 ## 2. Register and configure
 
 In SourceLab, open **Administration → Runners**, a team's **Runners** panel,
