@@ -34,16 +34,22 @@ class GitHub:
         self.api("git/refs", "--method", "POST", "-f", f"ref=refs/tags/{self.tag}",
                  "-f", f"sha={commit}")
 
-    def release(self):
+    def view(self, field, *tags):
         result = subprocess.run(
-            ["gh", "release", "view", self.tag, "--repo", self.repo, "--json", "databaseId"],
+            ["gh", "release", "view", *tags, "--repo", self.repo, "--json", field],
             capture_output=True, text=True)
         if result.returncode:
             if result.stderr.strip() == "release not found":
                 return None
             raise RuntimeError(result.stderr.strip() or "could not look up release")
-        release_id = int(json.loads(result.stdout)["databaseId"])
-        return self.api(f"releases/{release_id}")
+        return json.loads(result.stdout)[field]
+
+    def release(self):
+        release_id = self.view("databaseId", self.tag)
+        return self.api(f"releases/{int(release_id)}") if release_id else None
+
+    def latest(self):
+        return self.view("tagName")
 
     def create_draft(self, commit):
         args = ["--prerelease"] if "-" in self.tag else []
@@ -53,9 +59,10 @@ class GitHub:
     def upload(self, paths):
         gh("release", "upload", self.tag, "--repo", self.repo, "--", *map(str, paths))
 
-    def publish(self, release_id):
+    def publish(self, release_id, latest):
         # Address the draft we verified, not another lookup by tag name.
-        self.api(f"releases/{release_id}", "--method", "PATCH", "-F", "draft=false")
+        self.api(f"releases/{release_id}", "--method", "PATCH", "-F", "draft=false",
+                 "-f", f"make_latest={str(latest).lower()}")
 
 
 def remote_inventory(release, expected, tag):
@@ -83,6 +90,20 @@ def complete(remote, expected):
             sidecar = f"{digest}  {name}\n".encode()
             if remote[name + ".sha256"] != hashlib.sha256(sidecar).hexdigest():
                 raise ValueError(f"remote SHA256 sidecar does not match {name}")
+
+
+def is_new_latest(tag, current):
+    # Called inside the publication job's repository-wide concurrency group.
+    # Numeric ordering matters: 1.10.0 is newer than 1.9.99.
+    if "-" in tag:
+        return False
+    if current is None:
+        return True
+    match = r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    candidate, previous = re.fullmatch(match, tag), re.fullmatch(match, current)
+    if not candidate or not previous:
+        raise ValueError("cannot compare Runner's stable version with current Latest")
+    return tuple(map(int, candidate.groups())) > tuple(map(int, previous.groups()))
 
 
 def publish(store, tag, commit, directory):
@@ -124,7 +145,8 @@ def publish(store, tag, commit, directory):
     if staged != expected:
         raise ValueError("draft assets do not match the qualified artifacts")
     complete(staged, expected)
-    store.publish(release["id"])
+    latest = False if release["prerelease"] else is_new_latest(tag, store.latest())
+    store.publish(release["id"], latest)
     result = store.release()
     if not result or result["draft"] or result["id"] != release["id"]:
         raise ValueError("release was not published")

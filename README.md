@@ -256,7 +256,9 @@ is built and installed on Windows, then must complete the branch and pinned
 pull-request jobs against SourceLab and official Lore before it can be
 published. The publication check applies to stable releases and prerelease tags.
 
-**Maintainers:** choose the next Runner version in [VERSION](VERSION) (one line,
+**Maintainers:** every new commit promoted to `stable` needs a new version.
+A promotion reusing a version already assigned to another commit cannot publish.
+Choose the next Runner version in [VERSION](VERSION) (one line,
 `MAJOR.MINOR.PATCH`) and merge the reviewed release candidate into `stable`.
 Runner CI builds that exact commit, runs the Linux and installed Windows gates,
 then creates the tag, generated release notes, packages and checksums in the same
@@ -265,7 +267,8 @@ run. No local checkout, manual tag push or separate publish workflow is needed.
 builds are also supported; prereleases are not stable promotions. Each version
 belongs to exactly one commit. For a failed upload, re-run the failed release
 job to resume its draft with the same qualified artifacts; CI never overwrites
-a published release or moves a tag.
+a published release or moves a tag. Stable releases publish in a serialized queue;
+only a higher numeric stable version becomes **Latest**, never a prerelease.
 
 **Incomplete draft upload:** GitHub can leave a zero-byte attachment in the
 `starter` state after an upload error. In the **unpublished draft only**, remove

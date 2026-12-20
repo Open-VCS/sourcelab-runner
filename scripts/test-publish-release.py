@@ -17,6 +17,10 @@ class Store:
     def __init__(self):
         self.target, self.data, self.writes = None, None, []
         self.interrupt = False
+        self.previous_latest, self.made_latest = None, None
+
+    def latest(self):
+        return self.previous_latest
 
     def tag_commit(self):
         return self.target
@@ -46,7 +50,8 @@ class Store:
                 self.interrupt = False
                 raise OSError("connection lost during upload")
 
-    def publish(self, release_id):
+    def publish(self, release_id, latest):
+        self.made_latest = latest
         assert self.data["id"] == release_id
         assert self.data["draft"] and len(self.data["assets"]) == 14
         self.writes.append("publish")
@@ -75,6 +80,7 @@ class Publication(unittest.TestCase):
     def test_new_and_rerun(self):
         self.run_publish()
         self.assertEqual(self.store.writes, ["tag", "draft", "upload", "publish"])
+        self.assertTrue(self.store.made_latest)
         self.store.writes.clear()
         self.asset("sourcelab-runner-linux-amd64.tar.gz", b"rebuilt with fresh timestamp")
         self.run_publish()
@@ -95,6 +101,17 @@ class Publication(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed while staging"):
             self.run_publish()
         self.assertNotIn("publish", self.store.writes)
+
+    def test_out_of_order_release_does_not_rewind_latest(self):
+        self.store.previous_latest = "v0.2.0"
+        self.run_publish()
+        self.assertFalse(self.store.made_latest)
+        self.assertFalse(self.store.release()["draft"])
+
+    def test_numeric_latest_and_prerelease_policy(self):
+        self.assertTrue(publisher.is_new_latest("v1.10.0", "v1.9.99"))
+        self.assertFalse(publisher.is_new_latest("v1.10.0", "v2.0.0"))
+        self.assertFalse(publisher.is_new_latest("v2.1.0-rc.1", None))
 
     def test_existing_tag(self):
         self.store.target = SHA
