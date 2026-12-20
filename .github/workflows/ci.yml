@@ -227,7 +227,8 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     uses: ./.github/workflows/windows-bundle.yml
     with:
-      sourcelab_revision: 6cbfd45ba27f730476f01f68086e60561346f624
+      # Same installed-worker assertions and Lore 0.15.0, with resilient TCP+UDP fixture allocation.
+      sourcelab_revision: 96d471efc9c9d3447b12247b49dc9a71b58961f7
 
   release:
     name: Publish cross-platform version-tagged bundles
