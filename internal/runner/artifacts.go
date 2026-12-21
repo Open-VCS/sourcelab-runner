@@ -211,11 +211,17 @@ func (q *queue) retainArtifacts(ctx context.Context, c Config, j *job, scratch s
 	defer out.Close()
 	digest := sha256.New()
 	files, err := canonicalArtifacts(ctx, io.LimitReader(capture, artifactLimit(c)), io.MultiWriter(out, digest), int64(c.ArtifactMiB)<<20)
-	if err != nil || files == 0 {
+	if err != nil {
 		return err
 	}
+	if files == 0 {
+		if c.windowsOutputs() {
+			return errArtifactExport
+		}
+		return nil
+	}
 	info, err := out.Stat()
-	if err != nil || info.Size() > artifactLimit(c) || info.Size() <= 0 {
+	if err != nil || info.Size() > artifactLimit(c) || info.Size() <= 0 || (c.windowsOutputs() && info.Size() > managedArtifactLimit) {
 		return errArtifactExport
 	}
 	if err := errors.Join(out.Sync(), out.Close()); err != nil {
@@ -234,15 +240,7 @@ func (q *queue) retainArtifacts(ctx context.Context, c Config, j *job, scratch s
 	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("runner refused to replace an existing artifact")
 	}
-	if err := os.Rename(out.Name(), dest); err != nil {
-		return err
-	}
-	root, err := os.Open(q.dir)
-	if err == nil {
-		err = errors.Join(root.Sync(), root.Close())
-	}
-	if err != nil {
-		// Without a durable receipt, don't leave a discoverable archive.
+	if err = publishQueueFile(q.dir, out.Name(), dest); err != nil {
 		_ = os.Remove(dest)
 		return err
 	}
@@ -308,9 +306,14 @@ func (q *queue) reconcileArtifacts() error {
 			}
 			continue
 		}
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 || info.Size() != row.ArtifactBytes {
+		if err != nil || !info.Mode().IsRegular() || info.Size() != row.ArtifactBytes {
 			return errors.New("invalid private runner artifact archive")
 		}
+		f, err := openPrivateOutputFile(filepath.Join(q.dir, row.key()+artifactSuffix))
+		if err != nil {
+			return errors.New("invalid private runner artifact archive")
+		}
+		f.Close()
 	}
 	return nil
 }

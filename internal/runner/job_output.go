@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -31,21 +30,14 @@ func readManagedOutput(path string, limit int64, tail bool) ([]byte, error) {
 // running build may append while a snapshot is being sent; those bytes belong
 // to a later snapshot, not to the previously captured position.
 func snapshotManagedOutput(path string, limit int64, tail bool) ([]byte, int64, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, 0, err
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
-		return nil, 0, errors.New("managed output must be a private regular file")
-	}
-	f, err := os.Open(path)
+	f, err := openPrivateOutputFile(path)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer f.Close()
 	current, err := f.Stat()
-	if err != nil || !os.SameFile(info, current) || !current.Mode().IsRegular() || current.Mode().Perm() != 0o600 {
-		return nil, 0, errors.New("managed output changed while opening")
+	if err != nil {
+		return nil, 0, err
 	}
 	size := current.Size()
 	content, err := readManagedOutputWindow(f, size, limit, tail)
@@ -127,6 +119,15 @@ func (s *service) sendJobOutput(ctx context.Context, j *job, kind string, raw []
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-SourceLab-CI-Lease", j.Lease)
 	req.Header.Set("Content-Type", "application/octet-stream")
+	if s.c.nativeWindowsExecutor() {
+		if !s.c.windowsOutputs() || !dedicatedWindowsJob(s.c, *j) || j.OutputCapability != windowsOutputProtocol || (kind != "log" && kind != "artifact") {
+			return errors.New("this Windows job did not negotiate hosted output")
+		}
+		req.Header.Set(windowsPipelineHeader, "1")
+		req.Header.Set(windowsOutputHeader, windowsOutputProtocol)
+		req.Header.Set("X-SourceLab-CI-Revision", j.Revision)
+		req.Header.Set("X-SourceLab-CI-Pipeline-Digest", j.PipelineDigest)
+	}
 	if offset > 0 {
 		req.Header.Set("X-SourceLab-CI-Log-Offset", strconv.FormatInt(offset, 10))
 	}

@@ -317,3 +317,9 @@ into a bounded container tmpfs, not a writable host mount. Cache transport is
 bound to the job lease and never offers managed variables or uploaded logs and
 artifacts on those attempts. Older servers continue to use their ordinary
 supported pipeline modes.
+
+### Optional hosted outputs for protected Windows pipelines
+
+This opt-in requires a matching SourceLab version on the forge. A repository administrator must register the manually queued dedicated runner with both `pipeline_protocol: windows-dedicated-v1` and `pipeline_output: windows-attachments-v1`. In that runner's TOML, set `publish_logs = true`, `publish_artifacts = true`, `artifact_mib = 1` (up to 4), and `artifact_retained_mib = 16`. Use a new private state directory when switching protocols. Standard Windows runners keep local-only diagnostics.
+
+The operator's final action writes a nonempty, uncompressed tar archive to the already-created `.sourcelab-output.tar` in its working directory. This name is reserved; do not commit it, delete it, or rename a file over it. Open and write the existing file. The forge accepts a bounded final text log (64 KiB) and canonical artifact tar (4 MiB total, including archive framing). Both must be accepted on the same lease for success. Failed jobs may expose their final log, never their artifact; cancelled attempts publish neither. Repository administrators can download eligible files from the job history. No live log streaming, shared runners, managed variables or arbitrary artifact file patterns are enabled. Large Unreal packages require a separately qualified large-object channel.

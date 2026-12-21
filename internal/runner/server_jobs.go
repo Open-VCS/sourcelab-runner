@@ -107,6 +107,9 @@ func (s *service) callJobAPIWithVariables(ctx context.Context, action, id, lease
 	req.Header.Set("Authorization", "Bearer "+token)
 	if s.c.windowsPipeline() {
 		req.Header.Set(windowsPipelineHeader, "1")
+		if s.c.windowsOutputs() {
+			req.Header.Set(windowsOutputHeader, windowsOutputProtocol)
+		}
 	}
 	if s.canClaimPipelineJobs() {
 		req.Header.Set(pipeline.DAGApprovalHeader, pipeline.DAGApprovalHeaderValue)
@@ -242,9 +245,12 @@ func (s *service) executeLeased(parent context.Context, j *job) (string, string,
 		}
 	}()
 	state, msg, err := s.execute(ctx, j)
-	if err == nil && ctx.Err() == nil && s.serverJobOutputsEnabled(*j) {
+	if err == nil && ctx.Err() == nil && state != "cancelled" && s.serverJobOutputsEnabled(*j) {
 		if outputErr := s.publishJobOutputs(ctx, j); outputErr != nil {
-			s.logger.Printf("runner delivery %s: optional managed output was not published; local copies were retained", j.ID)
+			if s.c.windowsOutputs() {
+				state, msg = "failure", "SourceLab could not accept the configured Windows outputs; see the local runner log"
+			}
+			s.logger.Printf("runner delivery %s: managed output was not published; local copies were retained", j.ID)
 		}
 	}
 	cancel()
@@ -270,6 +276,8 @@ func (s *service) reportServerJob(ctx context.Context, j *job, now time.Time) {
 }
 
 func (s *service) serverJobOutputsEnabled(j job) bool {
-	// The native Windows executor does not upload logs or artifacts.
+	if s.native != nil {
+		return s.c.windowsOutputs() && j.OutputCapability == windowsOutputProtocol && dedicatedWindowsJob(s.c, j)
+	}
 	return s.native == nil && (!s.c.poolJobs() && j.OutputCapability == managedOutputCapability || validDAGManagedOutput(s.c, j))
 }

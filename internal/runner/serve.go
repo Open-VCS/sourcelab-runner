@@ -321,7 +321,7 @@ func dedicatedWindowsJob(c Config, j job) bool {
 		(j.NativeID == "" || j.NativeID == c.LoreRepositoryID) &&
 		validPipelineAssignment(c, j) && (j.PipelineProtocol == "" || c.windowsPipeline()) &&
 		j.VariablesVersion == 0 && j.CacheKeyDigest == "" &&
-		(j.OutputCapability == "" || j.OutputCapability == managedOutputCapability)
+		(j.OutputCapability == "" || j.OutputCapability == managedOutputCapability || c.windowsOutputs() && j.OutputCapability == windowsOutputProtocol)
 }
 
 // Leave room for native credential-store and checkout descendants on Windows,
@@ -426,7 +426,7 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 	if ctx.Err() != nil {
 		return "cancelled", "SourceLab runner timed out or stopped before completing the build", nil
 	}
-	if s.c.ArtifactMiB > 0 {
+	if s.c.ArtifactMiB > 0 && (s.native == nil || err == nil) {
 		var exportErr error
 		if errors.Is(err, errArtifactExport) {
 			exportErr = errArtifactExport
