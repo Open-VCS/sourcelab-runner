@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -64,6 +65,25 @@ func readManagedOutputWindow(file io.ReaderAt, size, limit int64, tail bool) ([]
 	return append(prefix, content...), nil
 }
 
+func (s *service) publishCompletedJobOutputs(ctx context.Context, j *job, result string) error {
+	if !s.c.windowsOutputs() {
+		return s.publishJobOutputs(ctx, j)
+	}
+	if result != "success" && result != "failure" {
+		return errors.New("Windows output requires a terminal build result")
+	}
+	attempt := *j
+	if result == "failure" {
+		attempt.ArtifactBytes = 0
+		attempt.ArtifactSHA256 = ""
+	}
+	err := s.publishJobOutputs(ctx, &attempt)
+	if result == "success" && attempt.ArtifactBytes <= 0 {
+		return errors.Join(err, errors.New("required Windows artifact was not retained"))
+	}
+	return err
+}
+
 func (s *service) publishJobOutputs(ctx context.Context, j *job) error {
 	if !s.c.PublishLogs && !s.c.PublishArtifacts {
 		return nil
@@ -74,8 +94,14 @@ func (s *service) publishJobOutputs(ctx context.Context, j *job) error {
 	var issues []error
 	if s.c.PublishLogs {
 		raw, err := readManagedOutput(filepath.Join(s.q.dir, j.key()+".log"), managedLogLimit, true)
+		if err == nil && len(raw) == 0 && s.c.windowsOutputs() {
+			err = errors.New("required Windows log is empty")
+		}
 		if err == nil && len(raw) > 0 {
 			err = s.uploadJobOutput(ctx, j, "log", raw)
+		}
+		if err != nil && s.c.windowsOutputs() {
+			return err
 		}
 		issues = append(issues, err)
 	}
@@ -94,7 +120,31 @@ func (s *service) publishJobOutputs(ctx context.Context, j *job) error {
 }
 
 func (s *service) uploadJobOutput(ctx context.Context, j *job, kind string, raw []byte) error {
-	return s.sendJobOutput(ctx, j, kind, raw, 0)
+	for attempt := 0; ; attempt++ {
+		err := s.sendJobOutput(ctx, j, kind, raw, 0)
+		if !s.c.windowsOutputs() || err == nil || ctx.Err() != nil || attempt >= 2 || !retryWindowsOutput(err) {
+			return err
+		}
+		wait := time.NewTimer(time.Duration(250*(1<<attempt)) * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			wait.Stop()
+			return ctx.Err()
+		case <-wait.C:
+		}
+	}
+}
+
+type outputHTTPStatus int
+
+func (e outputHTTPStatus) Error() string { return fmt.Sprintf("job output API HTTP %d", int(e)) }
+func retryWindowsOutput(err error) bool {
+	var status outputHTTPStatus
+	if errors.As(err, &status) {
+		return status == http.StatusTooManyRequests || status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
+	}
+	var nerr net.Error
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &nerr) && nerr.Timeout()
 }
 
 var errLiveOutputUnsupported = errors.New("SourceLab does not support this live job output")
@@ -140,7 +190,7 @@ func (s *service) sendJobOutput(ctx context.Context, j *job, kind string, raw []
 		return errLiveOutputUnsupported
 	}
 	if response.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("job output API HTTP %d", response.StatusCode)
+		return outputHTTPStatus(response.StatusCode)
 	}
 	return nil
 }

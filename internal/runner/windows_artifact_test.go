@@ -4,10 +4,16 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -108,5 +114,73 @@ func TestWindowsOutputIsStrictlyBilateral(t *testing.T) {
 		if dedicatedWindowsJob(c, other) {
 			t.Fatal("invalid capability", field)
 		}
+	}
+}
+
+func TestProtectedWindowsOutputsRetrySameAttemptAndNeverUploadFailedArtifact(t *testing.T) {
+	dir := t.TempDir()
+	c := Config{Executor: "windows-native", Trigger: serverJobsTrigger, RepositoryPipeline: true, PublishLogs: true, PublishArtifacts: true, RunnerToken: filepath.Join(dir, "token")}
+	token := "sl_runner_" + strings.Repeat("a", 50)
+	if e := os.WriteFile(c.RunnerToken, []byte(token), 0600); e != nil {
+		t.Fatal(e)
+	}
+	raw := []byte("fixture")
+	j := job{ID: "ad42eccc-8a98-4628-b8fc-db1da14f66a0", Lease: "83dc5423-cbbb-477a-a93a-f91f08f03f6f", Revision: strings.Repeat("2", 64), Branch: strings.Repeat("1", 32), PipelineProtocol: windowsPipelineProtocol, OutputCapability: windowsOutputProtocol, PipelineDigest: strings.Repeat("3", 64), ArtifactBytes: int64(len(raw)), ArtifactSHA256: fmt.Sprintf("%x", sha256.Sum256(raw))}
+	var logCalls, artCalls atomic.Int32
+	var stale atomic.Bool
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "PUT" || r.Header.Get("Authorization") != "Bearer "+token || r.Header.Get("X-SourceLab-CI-Lease") != j.Lease || r.Header.Get(windowsPipelineHeader) != "1" || r.Header.Get(windowsOutputHeader) != windowsOutputProtocol || r.Header.Get("X-SourceLab-CI-Revision") != j.Revision || r.Header.Get("X-SourceLab-CI-Pipeline-Digest") != j.PipelineDigest {
+			t.Error("output lost job/lease/pin binding")
+		}
+		data, err := io.ReadAll(r.Body)
+		if err != nil || !bytes.Equal(data, raw) {
+			t.Error("retry changed payload")
+		}
+		switch r.URL.Path {
+		case legacyWorkerPath + "/" + j.ID + "/output/log":
+			n := logCalls.Add(1)
+			if stale.Load() {
+				w.WriteHeader(409)
+				return
+			}
+			if n == 1 {
+				w.WriteHeader(503)
+				return
+			}
+		case legacyWorkerPath + "/" + j.ID + "/output/artifact":
+			artCalls.Add(1)
+		default:
+			t.Error("unexpected endpoint", r.URL.Path)
+		}
+		w.WriteHeader(204)
+	}))
+	defer server.Close()
+	c.SourceLabURL = server.URL
+	s := service{c: c, q: &queue{dir: dir}, client: server.Client()}
+	for _, ext := range []string{".log", artifactSuffix} {
+		if err := os.WriteFile(filepath.Join(dir, j.key()+ext), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.publishCompletedJobOutputs(t.Context(), &j, "success"); err != nil || logCalls.Load() != 2 || artCalls.Load() != 1 {
+		t.Fatal("unable to retry same output and publish both", err)
+	}
+	if err := s.publishCompletedJobOutputs(t.Context(), &j, "failure"); err != nil || artCalls.Load() != 1 {
+		t.Fatal("failed attempt exposed an artifact", err)
+	}
+	stale.Store(true)
+	before := logCalls.Load()
+	if err := s.publishCompletedJobOutputs(t.Context(), &j, "failure"); err == nil || logCalls.Load() != before+1 || artCalls.Load() != 1 {
+		t.Fatal("stale lease retried", err)
+	}
+	stale.Store(false)
+	noArtifact := j
+	noArtifact.ArtifactBytes = 0
+	if err := s.publishCompletedJobOutputs(t.Context(), &noArtifact, "success"); err == nil {
+		t.Fatal("successful run silently dropped mandatory archive")
+	}
+	before = logCalls.Load()
+	if err := s.publishCompletedJobOutputs(t.Context(), &j, "cancelled"); err == nil || logCalls.Load() != before || artCalls.Load() != 1 {
+		t.Fatal("cancelled job published", err)
 	}
 }

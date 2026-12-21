@@ -246,7 +246,7 @@ func (s *service) executeLeased(parent context.Context, j *job) (string, string,
 	}()
 	state, msg, err := s.execute(ctx, j)
 	if err == nil && ctx.Err() == nil && state != "cancelled" && s.serverJobOutputsEnabled(*j) {
-		if outputErr := s.publishJobOutputs(ctx, j); outputErr != nil {
+		if outputErr := s.publishCompletedJobOutputs(ctx, j, state); outputErr != nil {
 			if s.c.windowsOutputs() {
 				state, msg = "failure", "SourceLab could not accept the configured Windows outputs; see the local runner log"
 			}
