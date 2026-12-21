@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -177,5 +179,23 @@ func TestDedicatedWindowsWorkload(t *testing.T) {
 		if _, err := os.Stat(b.work(cfg, j)); !os.IsNotExist(err) {
 			t.Fatalf("completed workspace not cleaned: %v", err)
 		}
+
+		t.Run("cancel running stage and descendants before next action", func(t *testing.T) {
+			cfg.Windows.Actions["build"] = []string{exe, "-test.run=^TestWindowsProcessHelper$", "--", "tree", "child.pid"}
+			ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+			defer stop()
+			jobCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			done := make(chan error, 1)
+			var trace bytes.Buffer
+			go func() { done <- b.build(jobCtx, cfg, j, checkout, &trace) }()
+			requireWindowsDescendantCleanup(t, ctx, filepath.Join(b.work(cfg, j), "child.pid"), done, cancel)
+			if strings.Contains(trace.String(), "Windows action 2/2") {
+				t.Fatal("dependent ran after cancellation")
+			}
+			if _, err := os.Stat(b.work(cfg, j)); !os.IsNotExist(err) {
+				t.Fatalf("cancelled workspace not cleaned: %v", err)
+			}
+		})
 	})
 }

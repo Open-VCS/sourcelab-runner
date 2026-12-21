@@ -246,8 +246,11 @@ Keep the native worker's separate restricted account, tool ACLs and dedicated
 bounded workspace volume. The Runner bounds checkout bytes, CPU, memory and
 elapsed time; it does not impose an NTFS disk quota on tool output.
 
-Use a fresh state directory for this protocol (existing fixed-command queues are not interchangeable). In the Windows dedicated configuration, set `repository_pipeline = true` at top level, remove the top-level `command`, then map action names to
-trusted absolute executables and **operator-supplied literal arguments**:
+In the Windows dedicated configuration, set `repository_pipeline = true` at
+top level and remove `command`. Map each action to an absolute, locally
+installed executable plus **fixed operator-supplied arguments**. The example
+assumes your studio provides its own `StudioBuild.exe` wrapper: neither this
+wrapper nor Unreal Engine is included in the Runner ZIP.
 
 ```toml
 [windows_native.actions]
@@ -263,6 +266,15 @@ Commit a repository-root `.sourcelab-ci.yml`:
 version: 1
 steps: [[build], [cook], [test], [package]]
 ```
+
+Register the worker as a repository administrator with
+`POST /api/v1/repos/{repo}/ci-runners`, passing your exact Lore
+`branch_id`, a check `context`, `expires_in_days`, `pull_requests: false`,
+and `pipeline_protocol: "windows-dedicated-v1"`. Store the response token in
+the supervisor-private runner token file. Protect the branch and manually
+queue `{ "branch_id": "<32 hex>", "revision": "<64 hex>" }` at
+`POST /api/v1/repos/{repo}/ci-runners/{runner}/jobs`. A stale or unprotected
+revision is refused; this opt-in does not create push- or PR-triggered jobs.
 
 The server pins the plan digest. Before running any step the Runner verifies
 it against the exact Lore checkout and resolves every action in the local

@@ -229,7 +229,7 @@ jobs:
     uses: ./.github/workflows/windows-bundle.yml
     with:
       # Same installed-worker assertions and Lore 0.15.0, with resilient TCP+UDP fixture allocation.
-      sourcelab_revision: 96d471efc9c9d3447b12247b49dc9a71b58961f7
+      sourcelab_revision: 7df65a579e89a8f587c3f8e11638e6a7daf64de5
 
   release:
     name: Publish cross-platform version-tagged bundles
