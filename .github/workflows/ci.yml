@@ -229,7 +229,7 @@ jobs:
     uses: ./.github/workflows/windows-bundle.yml
     with:
       # Protect the exact Windows contract: shipped 0.15 client, separately verified 0.16 host.
-      sourcelab_revision: 57cef5c12bf8e63a021b2f018853a85ea8f0fd47
+      sourcelab_revision: 41a87205a517d726166cc31ee2257621bce145e2
 
   release:
     name: Publish cross-platform version-tagged bundles
