@@ -105,6 +105,9 @@ func (s *service) callJobAPIWithVariables(ctx context.Context, action, id, lease
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
+	if s.c.windowsPipeline() {
+		req.Header.Set(windowsPipelineHeader, "1")
+	}
 	if s.canClaimPipelineJobs() {
 		req.Header.Set(pipeline.DAGApprovalHeader, pipeline.DAGApprovalHeaderValue)
 	}
@@ -201,7 +204,7 @@ func (s *service) claim(ctx context.Context) error {
 	if s.c.poolJobs() && a.OutputCapability != "" && (!s.canClaimDAGManagedOutput() || !validDAGManagedOutput(s.c, j)) {
 		return errors.New("pooled job assignment advertises unsupported managed output")
 	}
-	if !validPipelineAssignment(s.c, j) || (a.PipelineProtocol != "" && !s.canClaimPipelineJobs()) {
+	if !validPipelineAssignment(s.c, j) || (a.PipelineProtocol != "" && !s.canClaimPipelineJobs() && !s.c.windowsPipeline()) {
 		return errors.New("invalid or unnegotiated pipeline job assignment")
 	}
 	return s.q.enqueueJob(j, now)

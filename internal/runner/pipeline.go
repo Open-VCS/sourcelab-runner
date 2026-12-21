@@ -17,6 +17,11 @@ import (
 var leasedPipelineJobName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,31}$`)
 
 func validPipelineAssignment(c Config, j job) bool {
+	if c.windowsPipeline() || j.PipelineProtocol == windowsPipelineProtocol {
+		return c.windowsPipeline() && j.PipelineProtocol == windowsPipelineProtocol &&
+			hexID(j.PipelineDigest, 64) && j.PipelineJob == "" && j.PipelineApproval == "" && j.CacheKeyDigest == "" &&
+			j.OutputCapability == "" && j.VariablesVersion == 0
+	}
 	if j.PipelineProtocol == "" {
 		return j.PipelineJob == "" && j.PipelineDigest == "" && j.PipelineApproval == "" && j.CacheKeyDigest == ""
 	}

@@ -2,9 +2,11 @@
 
 Use the Windows AMD64 package on a dedicated Windows host or VM. It includes
 the Runner and the exact official Lore CLI. This executor polls SourceLab over
-HTTPS with a repository runner credential. It executes one operator-selected
-tool under a separate, standard local Windows account; it does not execute
-repository-supplied pipeline commands or accept shared or pooled jobs.
+HTTPS with a repository runner credential. It executes operator-selected tools under a separate, standard local Windows
+account. The default runs one fixed command. An [opt-in protected-branch
+pipeline](../INSTALL_REFERENCE.md#trusted-windows-repository-actions-opt-in)
+can select actions from an operator allowlist. Neither mode accepts arbitrary
+repository command lines, shared workers or pooled jobs.
 
 1. Verify the ZIP against its published SHA-256, extract it, and run
    `Install.ps1` as an administrator. It installs a verified version side by

@@ -59,6 +59,24 @@ func TestWindowsNativeRejectsUnsupportedModesBeforeStartup(t *testing.T) {
 			}
 		})
 	}
+	mapped := c
+	mapped.RepositoryPipeline = true
+	mapped.Command = nil
+	w := *c.Windows
+	mapped.Windows = &w
+	mapped.Windows.Actions = map[string][]string{"build": c.Command}
+	if err := mapped.validate(); err != nil {
+		t.Fatal("valid Windows action rejected", err)
+	}
+	if mapped.queueScopeSuffix() == c.queueScopeSuffix() {
+		t.Fatal("legacy and negotiated jobs share a queue")
+	}
+	for desc, argv := range map[string][]string{"no arguments": nil, "in workspace": {filepath.Join(w.WorkDirectory, "build.exe")}, "not exe": {filepath.Join(dir, "build.cmd")}, "relative": {"build.exe"}} {
+		mapped.Windows.Actions["build"] = argv
+		if mapped.validate() == nil {
+			t.Fatalf("accepted %s", desc)
+		}
+	}
 	ready := false
 	if err := ServeWithReady(t.Context(), c, nil, func() { ready = true }); err == nil || ready {
 		t.Fatal("missing Windows credentials allowed startup")

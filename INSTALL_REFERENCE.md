@@ -234,3 +234,41 @@ values) before any job log bytes are retained. It is not a permission boundary:
 every script running in the job can access its variables, and can deliberately
 transform or export them. Only run secret-bearing pipelines on code and
 workers you trust.
+
+### Trusted Windows repository actions (opt-in)
+
+Use this mode only with a dedicated, repository-scoped Windows registration
+that explicitly supports `windows-dedicated-v1`. Only manually queued,
+protected branch revisions are eligible; existing operator-command workers
+and shared pools are not converted. Use a distinct state directory when
+changing modes so an older job cannot be mistaken for a negotiated lease.
+Keep the native worker's separate restricted account, tool ACLs and dedicated
+bounded workspace volume. The Runner bounds checkout bytes, CPU, memory and
+elapsed time; it does not impose an NTFS disk quota on tool output.
+
+Use a fresh state directory for this protocol (existing fixed-command queues are not interchangeable). In the Windows dedicated configuration, set `repository_pipeline = true` at top level, remove the top-level `command`, then map action names to
+trusted absolute executables and **operator-supplied literal arguments**:
+
+```toml
+[windows_native.actions]
+build = ['C:\Tools\StudioBuild.exe', 'build']
+cook = ['C:\Tools\StudioBuild.exe', 'cook']
+test = ['C:\Tools\StudioBuild.exe', 'test']
+package = ['C:\Tools\StudioBuild.exe', 'package']
+```
+
+Commit a repository-root `.sourcelab-ci.yml`:
+
+```yaml
+version: 1
+steps: [[build], [cook], [test], [package]]
+```
+
+The server pins the plan digest. Before running any step the Runner verifies
+it against the exact Lore checkout and resolves every action in the local
+map. Repository-supplied arguments and paths are rejected. Actions run in
+order in one workspace, under the same overall timeout, each in a separate
+Windows Job Object. Failure or cancellation stops the sequence. Choose tools
+appropriate for **trusted** repository content: this is not a tenant sandbox.
+No shell, untrusted PR execution, managed variables, live log upload, hosted
+artifacts, DAG jobs, or caches are provided by this protocol. Output is local.

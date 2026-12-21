@@ -319,7 +319,7 @@ func (s *service) work(ctx context.Context) error {
 func dedicatedWindowsJob(c Config, j job) bool {
 	return (j.RepositoryID == "" || j.RepositoryID == c.RepositoryID) &&
 		(j.NativeID == "" || j.NativeID == c.LoreRepositoryID) &&
-		j.PipelineProtocol == "" && j.PipelineJob == "" && j.PipelineDigest == "" && j.PipelineApproval == "" &&
+		validPipelineAssignment(c, j) && (j.PipelineProtocol == "" || c.windowsPipeline()) &&
 		j.VariablesVersion == 0 && j.CacheKeyDigest == "" &&
 		(j.OutputCapability == "" || j.OutputCapability == managedOutputCapability)
 }
@@ -380,7 +380,7 @@ func (s *service) execute(parent context.Context, j *job) (string, string, error
 	if j.PipelineProtocol != "" && !validPipelineAssignment(s.c, *j) {
 		return "failure", "SourceLab runner rejected unsupported pipeline job mode", nil
 	}
-	if buildConfig.RepositoryPipeline && s.kubernetes == nil {
+	if buildConfig.RepositoryPipeline && s.kubernetes == nil && s.native == nil {
 		buildConfig.Command, err = pipelineCommandForJob(checkout, *j)
 		if err != nil {
 			_, _ = fmt.Fprintln(out, err)

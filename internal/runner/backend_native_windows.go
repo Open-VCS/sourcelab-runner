@@ -62,11 +62,20 @@ func (b *dedicatedWindowsBackend) start(_ context.Context, c Config) error {
 	if err != nil {
 		return err
 	}
-	tool, err := openWindowsPathWithACL(c.Command[0], false, user.User.Sid, windowsWorkerReadOnly)
-	if err != nil {
-		return errors.New("Windows Runner operator executable must have a worker read-only ACL")
+	commands := [][]string{c.Command}
+	if c.windowsPipeline() {
+		commands = nil
+		for _, argv := range c.Windows.Actions {
+			commands = append(commands, argv)
+		}
 	}
-	windows.CloseHandle(tool)
+	for _, argv := range commands {
+		tool, err := openWindowsPathWithACL(argv[0], false, user.User.Sid, windowsWorkerReadOnly)
+		if err != nil {
+			return errors.New("Windows Runner operator executable must have a worker read-only ACL")
+		}
+		windows.CloseHandle(tool)
+	}
 	return nil
 }
 
@@ -121,6 +130,10 @@ func (b *dedicatedWindowsBackend) recoverInterrupted(c Config, j job) error {
 }
 
 func (b *dedicatedWindowsBackend) build(ctx context.Context, c Config, j job, checkout string, out io.Writer) (result error) {
+	commands, err := resolveWindowsWorkload(c, j, checkout)
+	if err != nil {
+		return err
+	}
 	work := b.work(c, j)
 	if err := os.Mkdir(work, 0700); err != nil {
 		return errors.New("cannot create Windows workload directory")
@@ -136,7 +149,9 @@ func (b *dedicatedWindowsBackend) build(ctx context.Context, c Config, j job, ch
 	if err := grantPrivateWindowsWorkspace(work, b.worker); err != nil {
 		return err
 	}
-	return runDedicatedWindowsWorkload(ctx, b.worker, c.Command[0], work, c.Command[1:], out, b.limits)
+	return runWindowsCommands(ctx, commands, out, func(argv []string) error {
+		return runDedicatedWindowsWorkload(ctx, b.worker, argv[0], work, argv[1:], out, b.limits)
+	})
 }
 
 func copyWindowsCheckout(ctx context.Context, checkout, work string, left int64) error {
