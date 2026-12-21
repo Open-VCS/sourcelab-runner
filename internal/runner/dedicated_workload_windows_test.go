@@ -2,12 +2,15 @@ package runner
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -26,6 +29,25 @@ func TestDedicatedWindowsChild(t *testing.T) {
 	}
 	if _, err := os.ReadFile(os.Args[i+1]); !os.IsPermission(err) {
 		os.Exit(32)
+	}
+	if len(os.Args) == i+3 {
+		if raw, err := os.ReadFile("fixture.txt"); err != nil || string(raw) != "pinned fixture" {
+			os.Exit(34)
+		}
+		switch os.Args[i+2] {
+		case "build":
+			if err := os.WriteFile("built.txt", []byte("stage one output"), 0600); err != nil {
+				os.Exit(35)
+			}
+		case "test":
+			if raw, err := os.ReadFile("built.txt"); err != nil || string(raw) != "stage one output" {
+				os.Exit(36)
+			}
+		default:
+			os.Exit(37)
+		}
+		fmt.Println("completed", os.Args[i+2])
+		os.Exit(0)
 	}
 	if err := os.WriteFile("workload-proof", []byte("ok"), 0600); err != nil {
 		os.Exit(33)
@@ -133,4 +155,47 @@ func TestDedicatedWindowsWorkload(t *testing.T) {
 	if raw, err := os.ReadFile(filepath.Join(workspace, "workload-proof")); err != nil || string(raw) != "ok" {
 		t.Fatalf("workspace proof: %q, %v", raw, err)
 	}
+	t.Run("pinned Windows actions share only the private workspace", func(t *testing.T) {
+		checkout := t.TempDir()
+		const plan = "version: 1\nsteps: [[build], [test]]\n"
+		for name, value := range map[string]string{".sourcelab-ci.yml": plan, "fixture.txt": "pinned fixture"} {
+			if err := os.WriteFile(filepath.Join(checkout, name), []byte(value), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		argv := func(action string) []string {
+			return []string{exe, "-test.run=^TestDedicatedWindowsChild$", "--", secret, action}
+		}
+		cfg := Config{Executor: "windows-native", Trigger: serverJobsTrigger, RepositoryPipeline: true, Windows: &WindowsNativeConfig{WorkDirectory: fixture, CheckoutMiB: 1, Actions: map[string][]string{"build": argv("build"), "test": argv("test")}}}
+		b := dedicatedWindowsBackend{worker: worker, limits: windowsWorkloadLimits{memoryMiB: 512, cpuRate: 10000}}
+		j := job{PipelineProtocol: windowsPipelineProtocol, PipelineDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(plan))), Lease: "2dbb68b3-ac1b-4344-b0d2-bc15558e4a0f"}
+		var output bytes.Buffer
+		if err := b.build(t.Context(), cfg, j, checkout, &output); err != nil {
+			t.Fatalf("pipeline failed: %v; %s", err, output.String())
+		}
+		if !strings.Contains(output.String(), "completed build") || !strings.Contains(output.String(), "completed test") {
+			t.Fatal(output.String())
+		}
+		if _, err := os.Stat(b.work(cfg, j)); !os.IsNotExist(err) {
+			t.Fatalf("completed workspace not cleaned: %v", err)
+		}
+
+		t.Run("cancel running stage and descendants before next action", func(t *testing.T) {
+			cfg.Windows.Actions["build"] = []string{exe, "-test.run=^TestWindowsProcessHelper$", "--", "tree", "child.pid"}
+			ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+			defer stop()
+			jobCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			done := make(chan error, 1)
+			var trace bytes.Buffer
+			go func() { done <- b.build(jobCtx, cfg, j, checkout, &trace) }()
+			requireWindowsDescendantCleanup(t, ctx, filepath.Join(b.work(cfg, j), "child.pid"), done, cancel)
+			if strings.Contains(trace.String(), "Windows action 2/2") {
+				t.Fatal("dependent ran after cancellation")
+			}
+			if _, err := os.Stat(b.work(cfg, j)); !os.IsNotExist(err) {
+				t.Fatalf("cancelled workspace not cleaned: %v", err)
+			}
+		})
+	})
 }

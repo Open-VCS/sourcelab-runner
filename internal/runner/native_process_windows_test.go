@@ -89,6 +89,13 @@ func TestWindowsNativeProcess(t *testing.T) {
 	pidPath := filepath.Join(dir, "child.pid")
 	done := make(chan error, 1)
 	go func() { done <- runWindowsProcess(jobCtx, exe, dir, append(prefix, "tree", pidPath), env, output) }()
+	requireWindowsDescendantCleanup(t, ctx, pidPath, done, cancel)
+}
+
+// Wait for the actual child PID before cancelling, then require the kernel's
+// process handle to signal exit (not just the direct parent's disappearance).
+func requireWindowsDescendantCleanup(t *testing.T, ctx context.Context, pidPath string, done <-chan error, cancel context.CancelFunc) {
+	t.Helper()
 	var descendant windows.Handle
 	for descendant == 0 {
 		select {

@@ -272,6 +272,9 @@ func (q *queue) replace(j job) error {
 }
 
 func (c Config) queueScopeSuffix() string {
+	if c.windowsPipeline() {
+		return "\x00" + windowsPipelineProtocol
+	}
 	if c.nativeWindowsExecutor() {
 		return "\x00windows-native"
 	}

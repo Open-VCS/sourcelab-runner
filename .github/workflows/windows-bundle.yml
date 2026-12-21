@@ -42,7 +42,7 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP 'sourcelab-windows-release'
           ./scripts/package-windows.ps1 -Version $env:RUNNER_VERSION -OutputDirectory $out
           ./scripts/test-windows-package.ps1 -PackageDirectory $out
-      - name: Run both jobs using the exact installed package and stock Lore
+      - name: Run fixed and protected pipeline jobs using the installed ZIP and stock Lore
         shell: pwsh
         env:
           SOURCELAB_FIXTURE_REVISION: ${{ inputs.sourcelab_revision }}

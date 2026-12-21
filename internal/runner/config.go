@@ -178,9 +178,9 @@ func (c Config) validate() error {
 		if runtime.GOOS != "windows" {
 			return errors.New("windows-native executor requires Windows")
 		}
-		if c.Trigger != serverJobsTrigger || c.RepositoryPipeline || c.Image != "" || c.DockerBinary != "" || c.DockerSocket != "" ||
+		if c.Trigger != serverJobsTrigger || c.Image != "" || c.DockerBinary != "" || c.DockerSocket != "" ||
 			c.PipelineCache || c.PublishLogs || c.PublishLiveLogs || c.PublishArtifacts || c.ArtifactMiB != 0 {
-			return errors.New("windows-native permits only dedicated server_jobs and an operator executable, without Docker, repository pipelines or managed output")
+			return errors.New("windows-native permits only dedicated server_jobs and an operator executable, without Docker or managed output")
 		}
 		if c.WorkMiB != 0 {
 			return errors.New("work_mib is not supported by windows-native; configure a dedicated managed workspace volume instead")
@@ -188,8 +188,8 @@ func (c Config) validate() error {
 		if err := c.validateWindowsNative(); err != nil {
 			return err
 		}
-		if len(c.Command) == 0 || !cleanConfigPath(c.Command[0]) || !strings.EqualFold(filepath.Ext(c.Command[0]), ".exe") {
-			return errors.New("windows-native command requires an absolute operator-managed .exe")
+		if err := validateWindowsActions(c); err != nil {
+			return err
 		}
 	}
 	if !c.kubernetesExecutor() && c.Kubernetes != nil {
@@ -345,10 +345,11 @@ func (c Config) nativeWindowsExecutor() bool { return c.Executor == "windows-nat
 
 // WindowsNativeConfig is trusted operator configuration for a dedicated host.
 type WindowsNativeConfig struct {
-	WorkerAccount      string `toml:"worker_account"`
-	WorkerPasswordFile string `toml:"worker_password_file"`
-	WorkDirectory      string `toml:"work_directory"`
-	CheckoutMiB        int    `toml:"checkout_mib"`
+	WorkerAccount      string              `toml:"worker_account"`
+	WorkerPasswordFile string              `toml:"worker_password_file"`
+	WorkDirectory      string              `toml:"work_directory"`
+	CheckoutMiB        int                 `toml:"checkout_mib"`
+	Actions            map[string][]string `toml:"actions"`
 }
 
 func (c Config) validateWindowsNative() error {
