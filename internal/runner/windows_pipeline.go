@@ -14,6 +14,18 @@ import (
 
 const windowsPipelineProtocol = "windows-dedicated-v1"
 const windowsPipelineHeader = "X-SourceLab-Windows-Pipeline"
+const windowsOutputHeader = "X-SourceLab-Windows-Output"
+const windowsOutputProtocol = "windows-attachments-v1"
+
+func (c Config) windowsOutputs() bool {
+	return c.windowsPipeline() && (c.PublishLogs || c.PublishArtifacts)
+}
+func (c Config) windowsOutputCapability() string {
+	if c.windowsOutputs() {
+		return windowsOutputProtocol
+	}
+	return ""
+}
 
 var windowsActionID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 

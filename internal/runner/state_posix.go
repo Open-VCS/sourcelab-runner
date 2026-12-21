@@ -33,3 +33,23 @@ func publishQueueFile(dir, from, to string) error {
 	}
 	return errors.Join(root.Sync(), root.Close())
 }
+
+func openPrivateOutputFile(path string) (*os.File, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return nil, errors.New("managed output must be a private regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	current, err := f.Stat()
+	if err != nil || !os.SameFile(info, current) || !current.Mode().IsRegular() || current.Mode().Perm() != 0600 {
+		f.Close()
+		return nil, errors.New("managed output changed while opening")
+	}
+	return f, nil
+}

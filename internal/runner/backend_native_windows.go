@@ -146,12 +146,28 @@ func (b *dedicatedWindowsBackend) build(ctx context.Context, c Config, j job, ch
 	if err := copyWindowsCheckout(ctx, checkout, work, int64(c.Windows.CheckoutMiB)<<20); err != nil {
 		return err
 	}
+	var capture *os.File
+	if c.windowsOutputs() && c.PublishArtifacts {
+		// Fresh supervisor-only directory, after copying the checkout and before granting the
+		// worker any access. Never open a worker-supplied filename after execution.
+		capture, err = os.OpenFile(filepath.Join(work, windowsArtifactFile), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if err != nil {
+			return errArtifactExport
+		}
+		defer capture.Close()
+	}
 	if err := grantPrivateWindowsWorkspace(work, b.worker); err != nil {
 		return err
 	}
-	return runWindowsCommands(ctx, commands, out, func(argv []string) error {
+	err = runWindowsCommands(ctx, commands, out, func(argv []string) error {
 		return runDedicatedWindowsWorkload(ctx, b.worker, argv[0], work, argv[1:], out, b.limits)
 	})
+	if err != nil || capture == nil {
+		return err
+	}
+	// All action process trees are gone at this point. Only copy the original
+	// open file into the supervisor's private scratch, before deleting work.
+	return stageWindowsArtifact(ctx, capture, filepath.Dir(checkout))
 }
 
 func copyWindowsCheckout(ctx context.Context, checkout, work string, left int64) error {

@@ -32,3 +32,11 @@ func publishQueueFile(_ string, from, to string) error {
 	}
 	return nil
 }
+
+func openPrivateOutputFile(path string) (*os.File, error) {
+	h, err := openWindowsProtectedPath(path, false)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(h), filepath.Base(path)), nil
+}

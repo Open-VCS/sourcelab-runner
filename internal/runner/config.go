@@ -179,8 +179,9 @@ func (c Config) validate() error {
 			return errors.New("windows-native executor requires Windows")
 		}
 		if c.Trigger != serverJobsTrigger || c.Image != "" || c.DockerBinary != "" || c.DockerSocket != "" ||
-			c.PipelineCache || c.PublishLogs || c.PublishLiveLogs || c.PublishArtifacts || c.ArtifactMiB != 0 {
-			return errors.New("windows-native permits only dedicated server_jobs and an operator executable, without Docker or managed output")
+			c.PipelineCache || c.PublishLiveLogs || (!c.windowsOutputs() && (c.PublishLogs || c.PublishArtifacts || c.ArtifactMiB != 0)) ||
+			(c.windowsOutputs() && (!c.PublishLogs || !c.PublishArtifacts || c.ArtifactMiB < 1 || c.ArtifactMiB > managedArtifactLimit>>20)) {
+			return errors.New("windows-native permits only dedicated server_jobs and an operator executable, without Docker, live logs or unnegotiated managed outputs")
 		}
 		if c.WorkMiB != 0 {
 			return errors.New("work_mib is not supported by windows-native; configure a dedicated managed workspace volume instead")

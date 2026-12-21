@@ -25,7 +25,7 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          go test -count=1 -v -run '^TestWindows(Native(CheckoutTransfer|RejectsUnsupportedModesBeforeStartup)|LoreCredentialEnvironmentIsSeparate|QueueStatePersistsAcrossRestart|Dedicated(JobAcceptsOnlyKnownOptionalOutputAndKeepsItLocal|ScratchIsShortAndLeaseSpecific))$' ./internal/runner
+          go test -count=1 -v -run '^TestWindows(ArtifactStagingUsesOriginalBoundedFile|OutputIsStrictlyBilateral|Native(CheckoutTransfer|RejectsUnsupportedModesBeforeStartup)|LoreCredentialEnvironmentIsSeparate|QueueStatePersistsAcrossRestart|Dedicated(JobAcceptsOnlyKnownOptionalOutputAndKeepsItLocal|ScratchIsShortAndLeaseSpecific))$' ./internal/runner
           go test -count=1 -v -run '^TestRunnerServiceReportsReadyAfterValidationAndWaitsForShutdown$' ./cmd/sourcelab-runner
       - name: Select the same release version as Linux
         id: version
